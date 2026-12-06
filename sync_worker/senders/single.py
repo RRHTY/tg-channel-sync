@@ -52,6 +52,8 @@ async def dynamic_send(
     elif msg_type != "text":
         kwargs["caption"] = normalize_bot_html(caption) if is_bot else normalize_pyro_html(caption)
         kwargs[msg_type if hasattr(client, method_name) else "document"] = file_ref
+        if msg_type == "document" and not is_bot:
+            kwargs["force_document"] = True
         kwargs.update(extract_upload_metadata(source_item, msg_type))
         if has_spoiler and msg_type in {"photo", "video", "animation"}:
             kwargs["has_spoiler"] = True

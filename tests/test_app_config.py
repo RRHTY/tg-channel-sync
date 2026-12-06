@@ -67,6 +67,20 @@ class AppConfigTests(unittest.TestCase):
         self.assertEqual(on_disk["server"]["host"], "127.0.0.1")
         self.assertEqual(on_disk["server"]["port"], 8011)
 
+    def test_explicit_allowed_hosts_survive_save_and_reload(self):
+        saved = app_config.save_config({"server": {"allowed_hosts": [" sync.example.com ", "[fd00::2]:8011"]}})
+        app_config.clear_config_cache()
+        self.assertEqual(saved["server"]["allowed_hosts"], ["sync.example.com", "[fd00::2]:8011"])
+        self.assertEqual(app_config.get_config()["server"]["allowed_hosts"], saved["server"]["allowed_hosts"])
+
+    def test_invalid_allowed_host_does_not_replace_saved_config(self):
+        app_config.save_config({"server": {"allowed_hosts": ["sync.example.com"]}})
+        before = self.config_path.read_text(encoding="utf-8")
+        for authority in ("*", "https://sync.example.com", "sync.example.com:wrong"):
+            with self.subTest(authority=authority), self.assertRaisesRegex(ValueError, "server.allowed_hosts"):
+                app_config.save_config({"server": {"allowed_hosts": [authority]}})
+        self.assertEqual(self.config_path.read_text(encoding="utf-8"), before)
+
     def test_resolve_server_config_applies_dedicated_environment_overrides(self):
         with patch.dict("os.environ", {"TG_SYNC_HOST": "0.0.0.0", "TG_SYNC_PORT": "9001"}, clear=True):
             resolved = resolve_server_config({"host": "127.0.0.1", "port": 8011, "auto_open_browser": True})

@@ -10,6 +10,9 @@ BOT_HTML_TAG_ALIASES = (
 PYRO_HTML_TAG_ALIASES = (
     (re.compile(r"<(/?)tg-spoiler>"), r"<\1spoiler>"),
 )
+# Bot API 把语言放在嵌套 code 的 class 中，Pyrofork 从 pre 的 language 属性读取。
+BOT_PRE_LANGUAGE_RE = re.compile(r'<pre><code class="language-([^"]*)">(.*?)</code></pre>', re.DOTALL)
+PYRO_PRE_LANGUAGE_RE = re.compile(r'<pre language="([^"]*)">(.*?)</pre>', re.DOTALL)
 TEXT_SPOILER_RE = re.compile(r"<(/?)(?:tg-)?spoiler\b", re.IGNORECASE)
 DEPRECATED_FORWARD_KEYS = {
     "forward_from_message_id",
@@ -313,14 +316,14 @@ def normalize_bot_html(text: str | None) -> str:
     normalized = str(text or "")
     for pattern, replacement in BOT_HTML_TAG_ALIASES:
         normalized = pattern.sub(replacement, normalized)
-    return normalized
+    return PYRO_PRE_LANGUAGE_RE.sub(r'<pre><code class="language-\1">\2</code></pre>', normalized)
 
 
 def normalize_pyro_html(text: str | None) -> str:
     normalized = str(text or "")
     for pattern, replacement in PYRO_HTML_TAG_ALIASES:
         normalized = pattern.sub(replacement, normalized)
-    return normalized
+    return BOT_PRE_LANGUAGE_RE.sub(r'<pre language="\1">\2</pre>', normalized)
 
 
 def has_text_spoiler(msg=None, html_text: str | None = None) -> bool:

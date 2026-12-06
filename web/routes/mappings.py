@@ -48,7 +48,7 @@ async def get_mappings():
 @router.post("/api/mappings")
 async def add_mapping(
     source_id: str = Form(...),
-    target_id: str = Form(...),
+    target_id: str = Form(""),
     realtime_sender: str = Form("bot"),
     realtime_fallback_to_user: str = Form("1"),
     realtime_hash_perturb: str = Form("0"),

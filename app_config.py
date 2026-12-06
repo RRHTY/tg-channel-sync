@@ -5,6 +5,7 @@ from copy import deepcopy
 from typing import Any
 
 from app_paths import config_file, ensure_runtime_dirs
+from server_runtime import parse_server_authority
 
 
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -25,6 +26,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "server": {
         "host": "127.0.0.1",
         "port": 8011,
+        "allowed_hosts": [],
         "auto_open_browser": True,
     },
     "sync": {
@@ -134,6 +136,12 @@ def _normalize_config(config: dict[str, Any]) -> dict[str, Any]:
 
     server["host"] = _normalize_str(server.get("host", "127.0.0.1"), "127.0.0.1")
     server["port"] = _normalize_int(server.get("port", 8011), 8011)
+    server["allowed_hosts"] = _normalize_token_list(server.get("allowed_hosts", []))
+    for authority in server["allowed_hosts"]:
+        try:
+            parse_server_authority(authority)
+        except (ValueError, UnicodeError) as exc:
+            raise ValueError(f"server.allowed_hosts: {exc}") from exc
     server["auto_open_browser"] = _normalize_bool(server.get("auto_open_browser", True), True)
 
     sync.pop("prefer_local_bot_api", None)

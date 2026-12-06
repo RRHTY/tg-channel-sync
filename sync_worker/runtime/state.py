@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Awaitable, Callable
 
 import database as db
+from services.message_senders import SentResult, sender_identity
 from app_paths import temp_dir
 
 
@@ -58,13 +59,13 @@ class DeliveryClient:
             async def invoke(*args, **kwargs):
                 query = args[0] if args else kwargs.get("query")
                 if type(query).__name__.startswith("Send"):
-                    return await self._guard.send(lambda: method(*args, **kwargs))
+                    return await self._guard.send(lambda: method(*args, **kwargs), client=self._client)
                 return await method(*args, **kwargs)
 
             return invoke
         if name.startswith(("send_", "copy_")) and name not in {"send_code", "send_recovery_code", "send_chat_action"}:
             async def send(*args, **kwargs):
-                return await self._guard.send(lambda: method(*args, **kwargs))
+                return await self._guard.send(lambda: method(*args, **kwargs), client=self._client)
 
             return send
         return method
@@ -81,6 +82,7 @@ class DeliveryGuard:
         self._has_result = False
         self._result = None
         self._unconfirmed = False
+        self.sender_identity = None
 
     def wrap_client(self, client):
         if isinstance(client, DeliveryClient):
@@ -89,7 +91,14 @@ class DeliveryGuard:
             client = client._client
         return DeliveryClient(client, self)
 
-    async def send(self, action: Callable[[], Awaitable[object]]):
+    @property
+    def mapping_kwargs(self):
+        values = {"owner_user_id": self.owner_user_id}
+        if self.sender_identity is not None:
+            values["sender_identity"] = self.sender_identity
+        return values
+
+    async def send(self, action: Callable[[], Awaitable[object]], *, client=None):
         if self._unconfirmed:
             raise SyncDeliveryPendingError(self.source_id, self.target_id, self.msg_ids)
         if self._has_result:
@@ -104,6 +113,11 @@ class DeliveryGuard:
                 raise SyncDeliveryPendingError(exc.source_id, exc.target_id, exc.msg_ids) from exc
             self._prepared = True
         self._result = await action()
+        if isinstance(self._result, SentResult):
+            self.sender_identity = self._result.sender_identity
+            self._result = self._result.value
+        elif client is not None:
+            self.sender_identity = sender_identity(client)
         self._has_result = True
         return self._result
 
@@ -187,13 +201,14 @@ async def update_state_and_check_skip(source_id, target_id, msg_id, text, force_
     return False
 
 
-async def record_success(source_id, target_id, msg_id, target_msg_id, force_send=False, owner_user_id=None):
+async def record_success(source_id, target_id, msg_id, target_msg_id, force_send=False, owner_user_id=None, sender_identity=None):
     owner_id = db.get_mapping_owner_id(target_id) if owner_user_id is None else int(owner_user_id)
     for attempt in range(3):
         try:
             await db.save_msg_mapping(
                 source_id, msg_id, target_id, target_msg_id,
                 overwrite=force_send, owner_user_id=owner_id,
+                **({"sender_identity": sender_identity} if sender_identity is not None else {}),
             )
             return
         except sqlite3.Error as exc:

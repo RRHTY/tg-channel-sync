@@ -88,6 +88,10 @@ async def _migrate_message_mappings(conn: aiosqlite.Connection) -> None:
         "target_msg_id INTEGER NOT NULL, "
         "UNIQUE(source_channel_id, source_msg_id, target_channel_id))"
     )
+    columns = {row[1] for row in await (await conn.execute("PRAGMA table_info(message_mappings)")).fetchall()}
+    if "sender_identity" not in columns:
+        # 旧记录保留 NULL；不能从当前映射配置反推历史发送账号。
+        await conn.execute("ALTER TABLE message_mappings ADD COLUMN sender_identity TEXT")
     if old_message_rows:
         migrated_rows = [
             (source_channel_id, source_msg_id, old_channel_map[source_channel_id], target_msg_id)

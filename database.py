@@ -46,6 +46,7 @@ from storage.mappings import (
 from storage.deliveries import (
     MessageDeliveryPendingError,
     save_msg_mapping,
+    get_message_sender_identity,
     prepare_message_delivery,
     get_message_delivery,
     mark_message_delivery_unconfirmed,

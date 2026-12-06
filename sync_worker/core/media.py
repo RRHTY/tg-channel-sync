@@ -99,7 +99,12 @@ def extract_upload_metadata(item, msg_type):
 def get_reply_source_msg_id(msg, mode):
     if mode == "json":
         return msg.get("reply_to_message_id")
-    return getattr(msg, "reply_to_message_id", None)
+    # Pyrogram 直接给 ID，Bot API 的 Message 则把原消息放在 reply_to_message 中。
+    direct_id = getattr(msg, "reply_to_message_id", None)
+    if direct_id is not None:
+        return direct_id
+    reply = getattr(msg, "reply_to_message", None)
+    return getattr(reply, "message_id", None) or getattr(reply, "id", None)
 
 
 def has_media_spoiler(msg, msg_type, mode):

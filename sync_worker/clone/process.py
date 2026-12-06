@@ -59,6 +59,7 @@ from ..runtime import (
 from ..senders import (
     build_bot_media_group,
     build_user_media_group,
+    send_user_media_group,
     dynamic_send,
     resolve_upload_target,
     should_fallback_to_user,
@@ -76,6 +77,7 @@ from .helpers import (
 )
 from ..json_import import process_json_sync
 from ..runtime.result import SyncResult
+from ..rich_messages.history import is_unreadable_media, copy_unreadable_history_message
 
 SYNC_RESULT_SENT_MAPPED = "sent_mapped"
 SYNC_RESULT_SENT_UNMAPPED = "sent_unmapped"
@@ -122,7 +124,7 @@ async def _confirm_media_group(delivery, group, sent_msgs, *, sender="user", for
         return await _report_pending_delivery("group", delivery.source_id, delivery.target_id, delivery.msg_ids, "回包不完整")
     for original, target_msg_id in zip(group, ids):
         await record_success(delivery.source_id, delivery.target_id, original.id, target_msg_id,
-                             force_send=force_send, owner_user_id=delivery.owner_user_id)
+                             force_send=force_send, **delivery.mapping_kwargs)
     return SYNC_RESULT_SENT_MAPPED
 
 
@@ -384,6 +386,13 @@ async def sync_single_message(
     # （收藏夹目标 = sentinel -1）。普通频道目标二者相同，缺省时回退 target_id。
     if chat_id is None:
         chat_id = target_id
+    if is_unreadable_media(msg):
+        return await copy_unreadable_history_message(
+            mode, app, source_id, target_id, msg, chat_id=chat_id,
+            force_send=force_send, safe_delay=safe_delay, hash_perturb=hash_perturb,
+            include_external_source_header=include_external_source_header, state_checked=_state_checked,
+            bot=bot, sender=sender, source_username_override=source_username_override,
+        )
     msg_type, _ = get_msg_meta(msg, mode)
     has_media = msg_type != "text"
     file_name = getattr(getattr(msg, msg_type, None), "file_name", "") if msg_type in ["document", "video"] else ""
@@ -700,7 +709,7 @@ async def sync_single_message(
             await delivery.mark_unconfirmed("发送未返回有效目标消息 ID")
             return await _report_pending_delivery(mode, source_id, target_id, [msg.id], "发送未返回有效消息 ID")
         await record_success(source_id, target_id, msg.id, sent_id, force_send=force_send,
-                             owner_user_id=delivery.owner_user_id)
+                             **delivery.mapping_kwargs)
         if mode == "clone" and quote_data and reply_to_id:
             await db.add_msg_log("CLONE_QUOTE_SEND", f"原始:[{source_id}] 消息ID:{msg.id} | 已按引用回复发送")
         await db.add_msg_log(f"{mode.upper()}_SEND", f"原始:[{source_id}] 消息ID:{msg.id} | 目标:[{target_id}] 新ID:{sent_id} | 同步成功")
@@ -1015,7 +1024,8 @@ async def _send_media_group(
                     client,
                 )
                 sent_msgs = await _execute_with_clone_retry_interruptibly(
-                    lambda: delivery.wrap_client(client).send_media_group(**send_kwargs),
+                    lambda: send_user_media_group(delivery.wrap_client(client), **send_kwargs)
+                    if actual_sender == "user" else delivery.wrap_client(client).send_media_group(**send_kwargs),
                     action_label=f"媒体组 {group[0].id}",
                     stop_client=client if actual_sender != "bot" else None,
                 )
@@ -1119,7 +1129,7 @@ async def _send_media_group(
             )
             try:
                 sent_msgs = await _execute_with_clone_retry_interruptibly(
-                    lambda: app.send_media_group(**send_kwargs),
+                    lambda: send_user_media_group(app, **send_kwargs),
                     action_label=f"媒体组辅助回退 {first_id}",
                     stop_client=app,
                 )
@@ -1216,7 +1226,7 @@ async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, s
             if not chunk_start <= msg.id <= chunk_end:
                 continue
             _, sync_key = get_msg_meta(msg, mode)
-            if settings.get(sync_key, "1") == "0":
+            if settings.get(sync_key, "1") == "0" and not is_unreadable_media(msg):
                 outcome.record(SYNC_RESULT_SKIPPED)
                 continue
             selected.append(msg)

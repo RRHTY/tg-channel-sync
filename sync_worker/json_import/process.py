@@ -7,12 +7,16 @@ import re
 
 from aiogram.types import FSInputFile
 from pyrogram.enums import ParseMode
+from pyrogram.errors import MediaEmpty, MediaInvalid
 
 import bot_engine
 import database as db
 from app_config import get_config
 from services.sync_validation import load_json_export
-from sync_worker.core.text import prepend_source_header_html
+from services.message_senders import SentResult, sender_identity
+from sync_worker.core.text import normalize_pyro_html, prepend_source_header_html
+from sync_worker.rich_messages import get_rich_message
+from sync_worker.rich_messages.json_import import import_rich_message
 from services.sync_services import (
     MESSAGE_LINK_RE,
     SAVED_MESSAGES_TARGET_ID,
@@ -44,7 +48,7 @@ from ..runtime import (
     count_unmapped_group, record_success, sync_state, update_state_and_check_skip,
 )
 from ..runtime.result import SyncResult
-from ..senders import build_bot_media_group, build_user_media_group
+from ..senders import build_bot_media_group, build_user_media_group, send_user_media_group
 from .grouping import _json_group_family, group_json_messages
 from .helpers import (
     JSON_MEDIA_GROUP_WINDOW_SECONDS,
@@ -67,6 +71,7 @@ HTML_TOKEN_RE = re.compile(r"<[^>]+>|[^<]+")
 HTML_TAG_NAME_RE = re.compile(r"</?\s*([A-Za-z][A-Za-z0-9-]*)")
 JSON_GROUP_SENT_UNMAPPED = "sent_unmapped"
 JSON_GROUP_SKIPPED = "skipped"
+JSON_GROUP_FAILED = "failed"
 
 
 class _JsonUnconfirmedSendResultError(RuntimeError):
@@ -260,7 +265,7 @@ async def _send_json_text_parts_via_user(chat_id, text_parts, reply_to_id):
         sent = await _execute_with_retry(
             lambda text_part=text_part, part_reply_to_id=reply_to_id if index == 0 else None: app.send_message(
                 chat_id=chat_id,
-                text=text_part,
+                text=normalize_pyro_html(text_part),
                 parse_mode=ParseMode.HTML,
                 **({"reply_to_message_id": part_reply_to_id} if part_reply_to_id else {}),
             ),
@@ -271,7 +276,7 @@ async def _send_json_text_parts_via_user(chat_id, text_parts, reply_to_id):
         if sent is None:
             raise _JsonUnconfirmedSendResultError("文本发送未返回结果，请核对目标频道")
         if first_sent is None:
-            first_sent = sent
+            first_sent = SentResult(sent, sender_identity(app))
     return first_sent
 
 
@@ -342,7 +347,7 @@ async def _send_json_text_via_bot(upload_target, sender, clone_fallback_to_user,
         if sent is None:
             raise RuntimeError("文本分片发送未完成，部分内容可能已发送，请核对目标频道后重跑")
         if first_sent is None:
-            first_sent = sent
+            first_sent = SentResult(sent, sender_identity(upload_target["client"]))
         index += 1
     return first_sent
 
@@ -352,11 +357,13 @@ async def _send_json_single_via_user(chat_id, media_type, media_path, caption, r
     if not getattr(app, "is_initialized", False):
         raise JsonSyncFatalError("Bot 上传体积超限，且辅助账号未登录，无法回退重传")
     spoiler_kwargs = {"has_spoiler": True} if has_spoiler and media_type in {"photo", "video", "animation"} else {}
-    caption_kwargs = {"caption": caption, "parse_mode": ParseMode.HTML} if caption else {}
+    caption_kwargs = {"caption": normalize_pyro_html(caption), "parse_mode": ParseMode.HTML} if caption else {}
     media_kwargs = {"sticker": _pyro_file_ref(media_path), "emoji": ""} if media_type == "sticker" else {
         media_type if hasattr(app, f"send_{media_type}") else "document": _pyro_file_ref(media_path)
     }
-    return await _execute_with_retry(
+    if media_type == "document":
+        media_kwargs["force_document"] = True
+    sent = await _execute_with_retry(
         lambda: getattr(app, f"send_{media_type}", app.send_document)(
             chat_id=chat_id,
             **media_kwargs,
@@ -368,7 +375,8 @@ async def _send_json_single_via_user(chat_id, media_type, media_path, caption, r
         action_label=f"消息 -> 辅助账号重传 [{os.path.basename(media_path)}]",
         retry_unknown_errors=False,
         stop_client=app,
-    )   
+    )
+    return SentResult(sent, sender_identity(app)) if sent is not None else None
 
 
 async def _send_json_text_via_user(chat_id, text, reply_to_id):
@@ -403,12 +411,13 @@ async def _send_json_group_via_user(group, chat_id, rewritten_captions, file_ent
         client=app,
     )
     try:
-        return await _execute_with_retry(
-            lambda: app.send_media_group(**kwargs),
+        sent = await _execute_with_retry(
+            lambda: send_user_media_group(app, **kwargs),
             action_label=f"媒体组 -> 辅助账号重传 [{len(file_entries)} 项]",
             retry_unknown_errors=False,
             stop_client=app,
         )
+        return SentResult(sent, sender_identity(app)) if sent is not None else None
     except Exception as exc:
         if isinstance(exc, (SyncNetworkRetryExhaustedError, SyncDeliveryPendingError, SyncMappingPersistenceError)):
             raise
@@ -646,7 +655,7 @@ async def send_json_media_group(
             return JSON_GROUP_SENT_UNMAPPED
         for original_msg, new_id in zip(group, sent_ids):
             await record_success(source_scope_id, target_id, int(original_msg.get("id") or 0), new_id,
-                force_send=force_send, owner_user_id=delivery.owner_user_id)
+                force_send=force_send, **delivery.mapping_kwargs)
 
         await db.add_msg_log(
             "JSON_GROUP_SEND",
@@ -657,6 +666,12 @@ async def send_json_media_group(
         await db.add_msg_log("JSON_GROUP_SEND_UNMAPPED", f"媒体组消息ID:{exc.msg_ids} | 发送结果待确认，请核对目标频道后决定是否强制重发")
         count_unmapped_group()
         return JSON_GROUP_SENT_UNMAPPED
+    except (MediaInvalid, MediaEmpty) as exc:
+        # Telegram 明确拒绝此组，未产生消息；释放本次意图，允许用户修正后再运行。
+        if delivery is not None:
+            await delivery.release()
+        await log_sync_error(f"JSON 媒体组被拒绝 ID {first_id}", exc)
+        return JSON_GROUP_FAILED
     except Exception as exc:
         if delivery is not None and _is_topics_parse_error(exc):
             await delivery.mark_unconfirmed(str(exc))
@@ -776,7 +791,7 @@ async def process_json_sync(
                 chat_id=chat_id,
             )
             if result is not None:
-                if result in (JSON_GROUP_SKIPPED, JSON_GROUP_SENT_UNMAPPED):
+                if result in (JSON_GROUP_SKIPPED, JSON_GROUP_SENT_UNMAPPED, JSON_GROUP_FAILED):
                     outcome.record(result, len(group))
                 elif len(result) == len(group) and all(result):
                     outcome.record("sent_mapped", len(group))
@@ -792,6 +807,17 @@ async def process_json_sync(
                 continue
 
             msg_id = msg.get("id", 0)
+            if get_rich_message(msg) is not None:
+                result = await import_rich_message(
+                    msg, bot=bot_engine.aiogram_bot, source_id=source_scope_id,
+                    target_id=target_id, chat_id=chat_id, sender=sender,
+                    force_send=force_send, settings=settings, link_context=link_context,
+                    json_dir=json_dir, include_external_source_header=include_external_source_header,
+                    hash_perturb=hash_perturb, user=bot_engine.pyro_user_app,
+                )
+                outcome.record(result)
+                await asyncio.sleep(safe_delay)
+                continue
             msg_type, sync_key = get_msg_meta(msg, "json")
             if settings.get(sync_key, "1") == "0":
                 outcome.record("skipped")
@@ -1131,7 +1157,7 @@ async def process_json_sync(
                     await db.add_msg_log("JSON_SEND_UNMAPPED", f"消息ID:{msg_id} | 发送未返回消息 ID，请核对目标频道")
                     continue
                 await record_success(source_scope_id, target_id, msg_id, sent_id, force_send=force_send,
-                    owner_user_id=delivery.owner_user_id)
+                    **delivery.mapping_kwargs)
                 outcome.record("sent_mapped")
                 await db.add_msg_log("JSON_SEND", f"消息ID:{msg_id} | 目标:[{target_id}] 新ID:{sent_id} | 上传成功")
             except JsonSyncFatalError as exc:

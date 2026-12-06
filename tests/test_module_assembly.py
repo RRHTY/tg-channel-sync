@@ -24,7 +24,8 @@ from sync_worker.core import links
 assert bot_engine.dp is state.dp
 for event, handler in (
     (state.dp.channel_post, bot_events.handle_new_post),
-    (state.dp.message, bot_events.debug_log_bot_message),
+    (state.dp.message, bot_events.handle_bot_message),
+    (state.dp.edited_message, bot_events.handle_group_edit),
     (state.dp.edited_channel_post, bot_events.handle_edited_post),
 ):
     assert [item.callback for item in event.handlers] == [handler]

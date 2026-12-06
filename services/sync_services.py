@@ -239,9 +239,8 @@ async def build_link_rewrite_context(bot, source_id, target_id, source_username_
     if bot is None:
         return None
 
-    # 收藏夹目标没有可改写的目标频道用户名，且 target_id 为 sentinel；
-    # 返回 None 让 rewrite_message_links 原样返回文本，避免产生 t.me/c/1/* 失效链接。
-    if is_saved_messages_target(None, target_id):
+    # 只有频道、超级群支持消息深链接；基础群和收藏夹保留原来源链接。
+    if is_saved_messages_target(None, target_id) or not str(target_id).startswith("-100"):
         return None
 
     task_cache = _task_link_contexts.get()
@@ -260,6 +259,9 @@ async def build_link_rewrite_context(bot, source_id, target_id, source_username_
         source_chat = None
         target_chat = None
         fetched = False
+
+    if getattr(target_chat, "type", None) in {"group", "private"}:
+        return None
 
     source_username = source_username_override or (getattr(source_chat, "username", None) if source_chat else None)
     target_username = getattr(target_chat, "username", None) if target_chat else None
@@ -281,6 +283,8 @@ def _replace_msg_link(match, target_channel_ref: str, mapped_msg_id: int) -> str
 
 async def rewrite_message_links(text_html, source_id, link_context):
     if not text_html or not link_context:
+        return text_html, 0
+    if not str(link_context["target_id"]).startswith("-100"):
         return text_html, 0
 
     updated_html = text_html

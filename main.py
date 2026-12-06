@@ -12,12 +12,14 @@ from app_config import get_config
 from app_paths import static_dir
 from server_runtime import resolve_server_config, reuse_existing_instance_or_exit, should_auto_open_browser
 from web import runtime
+from web.request_origin import RequestOriginMiddleware
 from web.routes import system, auth, logs, mappings, filters, sync
 
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 app = FastAPI(title="TG Channel Sync", lifespan=runtime.lifespan)
+app.add_middleware(RequestOriginMiddleware)
 app.mount("/static", StaticFiles(directory=str(static_dir())), name="static")
 for module in (system, auth, logs, mappings, filters, sync):
     app.include_router(module.router)

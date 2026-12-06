@@ -8,6 +8,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from pyrogram.errors import MediaEmpty, MediaInvalid
 
 import database
 from sync_worker.json_import import process as importer
@@ -181,6 +182,40 @@ class JsonDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
         for msg_id in (1, 2):
             self.assertIsNone(await database.get_message_delivery(SOURCE_ID, msg_id, TARGET_ID))
             self.assertEqual(await database.get_target_msg_id(SOURCE_ID, msg_id, TARGET_ID), msg_id + 900)
+
+    async def test_explicit_media_rejection_releases_intent_without_auto_retry(self):
+        group = self.group()
+        for error in (MediaInvalid(), MediaEmpty()):
+            with self.subTest(error=type(error).__name__):
+                app = SimpleNamespace(is_initialized=True, send_media_group=AsyncMock(side_effect=error))
+                self.assertEqual(await self.run_group(app, group), importer.JSON_GROUP_FAILED)
+                app.send_media_group.assert_awaited_once()
+                for msg_id in (1, 2):
+                    self.assertIsNone(await database.get_message_delivery(SOURCE_ID, msg_id, TARGET_ID))
+        app.send_media_group.side_effect = None
+        app.send_media_group.return_value = [SimpleNamespace(id=901), SimpleNamespace(id=902)]
+        self.assertEqual(await self.run_group(app, group), [901, 902])
+
+    async def test_unknown_error_named_media_invalid_keeps_pending_intent(self):
+        app = SimpleNamespace(is_initialized=True, send_media_group=AsyncMock(side_effect=ValueError("MEDIA_INVALID")))
+        with self.assertRaises(ValueError):
+            await self.run_group(app, self.group())
+        for msg_id in (1, 2):
+            self.assertIsNotNone(await database.get_message_delivery(SOURCE_ID, msg_id, TARGET_ID))
+
+    async def test_rejected_album_counts_each_member_failed(self):
+        group = self.group()
+        for item in group:
+            item["media_group_id"] = "rejected"
+        data = {"type": "public_channel", "id": 1001, "messages": group}
+        app = SimpleNamespace(is_initialized=True, send_media_group=AsyncMock(side_effect=MediaInvalid()))
+        with patch.object(importer, "load_json_export", return_value=data), \
+             patch.object(importer.bot_engine, "pyro_user_app", app), \
+             patch.object(importer, "_select_json_upload_target", AsyncMock(return_value={"sender": "user", "client": app, "label": "test"})):
+            outcome = await importer.process_json_sync("user", str(TARGET_ID), str(Path(self.temp_dir.name) / "export.json"), 0, False)
+        self.assertEqual((outcome.failed, outcome.unmapped, outcome.sent), (2, 0, 0))
+        self.assertEqual(importer.sync_state["current"], 2)
+        app.send_media_group.assert_awaited_once()
 
     async def test_preparation_failure_never_creates_intent(self):
         app = SimpleNamespace(is_initialized=True, send_media_group=AsyncMock())

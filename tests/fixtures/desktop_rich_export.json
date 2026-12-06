@@ -1,0 +1,647 @@
+{
+  "name": "QA1206 Desktop Rich Import",
+  "type": "private_channel",
+  "id": 876543210001,
+  "messages": [
+    {
+      "id": 80101,
+      "type": "message",
+      "date": "2026-12-06T12:00:00",
+      "date_unixtime": "1796529600",
+      "text": "",
+      "rich_message": {
+        "rtl": false,
+        "part": false,
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 1,
+            "text": {
+              "type": "plain",
+              "text": "QA1206 Desktop rich structure"
+            }
+          },
+          {
+            "type": "paragraph",
+            "text": {
+              "type": "concat",
+              "text": [
+                {
+                  "type": "plain",
+                  "text": "formatted "
+                },
+                {
+                  "type": "bold",
+                  "text": {
+                    "type": "italic",
+                    "text": {
+                      "type": "plain",
+                      "text": "nested"
+                    }
+                  }
+                },
+                {
+                  "type": "plain",
+                  "text": " "
+                },
+                {
+                  "type": "spoiler",
+                  "text": {
+                    "type": "plain",
+                    "text": "hidden"
+                  }
+                },
+                {
+                  "type": "plain",
+                  "text": " "
+                },
+                {
+                  "type": "text_link",
+                  "href": "https://telegram.org",
+                  "text": {
+                    "type": "plain",
+                    "text": "Telegram"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "type": "heading",
+            "level": 3,
+            "text": {
+              "type": "plain",
+              "text": "Table and lists"
+            }
+          },
+          {
+            "type": "table",
+            "title": {
+              "type": "plain",
+              "text": "QA table"
+            },
+            "bordered": true,
+            "striped": true,
+            "compact": true,
+            "rows": [
+              {
+                "cells": [
+                  {
+                    "text": {
+                      "type": "plain",
+                      "text": "Key"
+                    },
+                    "header": true,
+                    "align": "left",
+                    "vertical_align": "top"
+                  },
+                  {
+                    "text": {
+                      "type": "plain",
+                      "text": "Value"
+                    },
+                    "header": true,
+                    "align": "left",
+                    "vertical_align": "top"
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "text": {
+                      "type": "plain",
+                      "text": "merged"
+                    },
+                    "header": false,
+                    "align": "left",
+                    "vertical_align": "top",
+                    "colspan": 2
+                  },
+                  {
+                    "header": false,
+                    "align": "left",
+                    "vertical_align": "top"
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "text": {
+                      "type": "plain",
+                      "text": "style"
+                    },
+                    "header": false,
+                    "align": "left",
+                    "vertical_align": "top"
+                  },
+                  {
+                    "text": {
+                      "type": "plain",
+                      "text": "retained"
+                    },
+                    "header": false,
+                    "align": "left",
+                    "vertical_align": "top"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "kind": "ordered",
+            "reversed": true,
+            "start": 3,
+            "list_type": "I",
+            "items": [
+              {
+                "task_state": "none",
+                "content": "text",
+                "text": {
+                  "type": "plain",
+                  "text": "Third"
+                }
+              },
+              {
+                "task_state": "none",
+                "content": "blocks",
+                "blocks": [
+                  {
+                    "type": "paragraph",
+                    "text": {
+                      "type": "plain",
+                      "text": "Second"
+                    }
+                  }
+                ]
+              },
+              {
+                "task_state": "checked",
+                "content": "text",
+                "text": {
+                  "type": "plain",
+                  "text": "First checked"
+                }
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "kind": "bullet",
+            "items": [
+              {
+                "task_state": "unchecked",
+                "content": "text",
+                "text": {
+                  "type": "plain",
+                  "text": "Pending"
+                }
+              },
+              {
+                "task_state": "none",
+                "content": "text",
+                "text": {
+                  "type": "plain",
+                  "text": "Bullet"
+                }
+              }
+            ]
+          },
+          {
+            "type": "code",
+            "language": "python",
+            "text": {
+              "type": "plain",
+              "text": "print(\"QA1206\")\n"
+            }
+          },
+          {
+            "type": "quote",
+            "content": "blocks",
+            "pullquote": false,
+            "blocks": [
+              {
+                "type": "paragraph",
+                "text": {
+                  "type": "plain",
+                  "text": "Nested quote"
+                }
+              }
+            ],
+            "caption": {
+              "type": "plain",
+              "text": "QA credit"
+            }
+          },
+          {
+            "type": "quote",
+            "content": "text",
+            "pullquote": true,
+            "text": {
+              "type": "plain",
+              "text": "Centered quotation"
+            },
+            "caption": {
+              "type": "plain",
+              "text": "QA credit"
+            }
+          },
+          {
+            "type": "details",
+            "title": {
+              "type": "plain",
+              "text": "Open details"
+            },
+            "open": true,
+            "blocks": [
+              {
+                "type": "paragraph",
+                "text": {
+                  "type": "plain",
+                  "text": "Expandable body"
+                }
+              },
+              {
+                "type": "details",
+                "title": {
+                  "type": "plain",
+                  "text": "Nested closed details"
+                },
+                "open": false,
+                "blocks": [
+                  {
+                    "type": "paragraph",
+                    "text": {
+                      "type": "plain",
+                      "text": "Nested content"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "divider"
+          },
+          {
+            "type": "footer",
+            "text": {
+              "type": "plain",
+              "text": "QA footer"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 80102,
+      "type": "message",
+      "date": "2026-12-06T12:00:00",
+      "date_unixtime": "1796529600",
+      "text": "",
+      "rich_message": {
+        "rtl": false,
+        "part": false,
+        "blocks": [
+          {
+            "type": "photo",
+            "caption": {
+              "text": {
+                "type": "plain",
+                "text": "QA photo.jpg"
+              },
+              "credit": {
+                "type": "plain",
+                "text": "QA local fixture"
+              }
+            },
+            "photo_id": "1",
+            "photo": "media/photo.jpg",
+            "width": 320,
+            "height": 180,
+            "spoiler": true
+          },
+          {
+            "type": "video",
+            "caption": {
+              "text": {
+                "type": "plain",
+                "text": "QA video-audio.mp4"
+              },
+              "credit": {
+                "type": "plain",
+                "text": "QA local fixture"
+              }
+            },
+            "document_id": "2",
+            "file": "media/video-audio.mp4",
+            "file_name": "video-audio.mp4",
+            "mime_type": "video/mp4",
+            "media_type": "video_file",
+            "duration_seconds": 1,
+            "width": 320,
+            "height": 180,
+            "autoplay": false,
+            "loop": false,
+            "spoiler": false
+          },
+          {
+            "type": "video",
+            "caption": {
+              "text": {
+                "type": "plain",
+                "text": "QA animation.mp4"
+              },
+              "credit": {
+                "type": "plain",
+                "text": "QA local fixture"
+              }
+            },
+            "document_id": "2",
+            "file": "media/animation.mp4",
+            "file_name": "animation.mp4",
+            "mime_type": "video/mp4",
+            "media_type": "animation",
+            "duration_seconds": 1,
+            "width": 320,
+            "height": 180,
+            "autoplay": true,
+            "loop": true,
+            "spoiler": false
+          },
+          {
+            "type": "audio",
+            "caption": {
+              "text": {
+                "type": "plain",
+                "text": "QA audio.mp3"
+              },
+              "credit": {
+                "type": "plain",
+                "text": "QA local fixture"
+              }
+            },
+            "document_id": "2",
+            "file": "media/audio.mp3",
+            "file_name": "audio.mp3",
+            "mime_type": "audio/mpeg",
+            "media_type": "audio_file",
+            "duration_seconds": 1,
+            "title": "QA audio",
+            "performer": "QA"
+          },
+          {
+            "type": "audio",
+            "caption": {
+              "text": {
+                "type": "plain",
+                "text": "QA voice.ogg"
+              },
+              "credit": {
+                "type": "plain",
+                "text": "QA local fixture"
+              }
+            },
+            "document_id": "2",
+            "file": "media/voice.ogg",
+            "file_name": "voice.ogg",
+            "mime_type": "audio/ogg",
+            "media_type": "voice_message",
+            "duration_seconds": 1
+          },
+          {
+            "type": "file",
+            "caption": {
+              "text": {
+                "type": "plain",
+                "text": "QA document.txt"
+              },
+              "credit": {
+                "type": "plain",
+                "text": "QA local fixture"
+              }
+            },
+            "document_id": "2",
+            "file": "media/document.txt",
+            "file_name": "document.txt",
+            "mime_type": "text/plain"
+          }
+        ]
+      }
+    },
+    {
+      "id": 80103,
+      "type": "message",
+      "date": "2026-12-06T12:00:00",
+      "date_unixtime": "1796529600",
+      "text": "",
+      "rich_message": {
+        "rtl": false,
+        "part": false,
+        "blocks": [
+          {
+            "type": "anchor",
+            "name": "qa_anchor"
+          },
+          {
+            "type": "paragraph",
+            "text": {
+              "type": "concat",
+              "text": [
+                {
+                  "type": "plain",
+                  "text": "Math "
+                },
+                {
+                  "type": "math",
+                  "source": "x^2"
+                },
+                {
+                  "type": "plain",
+                  "text": " "
+                },
+                {
+                  "type": "text_link",
+                  "href": "#qa_anchor",
+                  "text": {
+                    "type": "plain",
+                    "text": "anchor"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "type": "math",
+            "formula": "E=mc^2"
+          },
+          {
+            "type": "map",
+            "geo": {
+              "source_type": "geo_point",
+              "latitude": 0.0,
+              "longitude": 0.0
+            },
+            "zoom": 2,
+            "width": 400,
+            "height": 300,
+            "caption": {
+              "text": {
+                "type": "plain",
+                "text": "QA map"
+              },
+              "credit": {
+                "type": "plain",
+                "text": "QA local fixture"
+              }
+            }
+          },
+          {
+            "type": "button_row",
+            "alignment": "center",
+            "buttons": [
+              {
+                "text": {
+                  "type": "plain",
+                  "text": "Telegram"
+                },
+                "button": {
+                  "type": "url",
+                  "url": "https://telegram.org"
+                },
+                "style": "primary"
+              },
+              {
+                "text": {
+                  "type": "plain",
+                  "text": "Copy QA"
+                },
+                "button": {
+                  "type": "copy_text",
+                  "copy_text": "QA1206"
+                },
+                "style": "default"
+              }
+            ]
+          },
+          {
+            "type": "collage",
+            "items": [
+              {
+                "type": "photo",
+                "caption": {
+                  "text": {
+                    "type": "plain",
+                    "text": "QA photo.jpg"
+                  },
+                  "credit": {
+                    "type": "plain",
+                    "text": "QA local fixture"
+                  }
+                },
+                "photo_id": "1",
+                "photo": "media/photo.jpg",
+                "width": 320,
+                "height": 180,
+                "spoiler": true
+              },
+              {
+                "type": "video",
+                "caption": {
+                  "text": {
+                    "type": "plain",
+                    "text": "QA video-audio.mp4"
+                  },
+                  "credit": {
+                    "type": "plain",
+                    "text": "QA local fixture"
+                  }
+                },
+                "document_id": "2",
+                "file": "media/video-audio.mp4",
+                "file_name": "video-audio.mp4",
+                "mime_type": "video/mp4",
+                "media_type": "video_file",
+                "duration_seconds": 1,
+                "width": 320,
+                "height": 180,
+                "autoplay": false,
+                "loop": false,
+                "spoiler": false
+              }
+            ],
+            "caption": {
+              "text": {
+                "type": "plain",
+                "text": "QA collage"
+              },
+              "credit": {
+                "type": "plain",
+                "text": "QA local fixture"
+              }
+            }
+          },
+          {
+            "type": "slideshow",
+            "items": [
+              {
+                "type": "photo",
+                "caption": {
+                  "text": {
+                    "type": "plain",
+                    "text": "QA photo.jpg"
+                  },
+                  "credit": {
+                    "type": "plain",
+                    "text": "QA local fixture"
+                  }
+                },
+                "photo_id": "1",
+                "photo": "media/photo.jpg",
+                "width": 320,
+                "height": 180,
+                "spoiler": true
+              },
+              {
+                "type": "video",
+                "caption": {
+                  "text": {
+                    "type": "plain",
+                    "text": "QA video-audio.mp4"
+                  },
+                  "credit": {
+                    "type": "plain",
+                    "text": "QA local fixture"
+                  }
+                },
+                "document_id": "2",
+                "file": "media/video-audio.mp4",
+                "file_name": "video-audio.mp4",
+                "mime_type": "video/mp4",
+                "media_type": "video_file",
+                "duration_seconds": 1,
+                "width": 320,
+                "height": 180,
+                "autoplay": false,
+                "loop": false,
+                "spoiler": false
+              }
+            ],
+            "caption": {
+              "text": {
+                "type": "plain",
+                "text": "QA slideshow"
+              },
+              "credit": {
+                "type": "plain",
+                "text": "QA local fixture"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

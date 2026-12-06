@@ -21,6 +21,7 @@ config.json
 # Runtime data
 /data/
 /temp/
+unknown_errors.txt
 *.session
 *.session-journal
 *.db

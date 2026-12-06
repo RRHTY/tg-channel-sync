@@ -30,17 +30,18 @@ async def save_msg_mapping(
     target_msg_id: int,
     overwrite: bool = False,
     owner_user_id: int | None = None,
+    sender_identity: str | None = None,
 ):
     owner_id = _delivery_owner_id(target_channel_id, owner_user_id)
     if target_channel_id == -1:
         _require_saved_owner(owner_id)
     sql = (
         "INSERT OR REPLACE INTO message_mappings "
-        "(source_channel_id, source_msg_id, target_channel_id, target_msg_id) VALUES (?, ?, ?, ?)"
+        "(source_channel_id, source_msg_id, target_channel_id, target_msg_id, sender_identity) VALUES (?, ?, ?, ?, ?)"
         if overwrite
         else
         "INSERT OR IGNORE INTO message_mappings "
-        "(source_channel_id, source_msg_id, target_channel_id, target_msg_id) VALUES (?, ?, ?, ?)"
+        "(source_channel_id, source_msg_id, target_channel_id, target_msg_id, sender_identity) VALUES (?, ?, ?, ?, ?)"
     )
     if target_channel_id == -1:
         sql = (
@@ -49,7 +50,7 @@ async def save_msg_mapping(
         )
         mapping_params = (owner_id, source_channel_id, source_msg_id, target_msg_id)
     else:
-        mapping_params = (source_channel_id, source_msg_id, target_channel_id, target_msg_id)
+        mapping_params = (source_channel_id, source_msg_id, target_channel_id, target_msg_id, sender_identity)
     async def action(conn: aiosqlite.Connection):
         await conn.execute(sql, mapping_params)
         await conn.execute(
@@ -59,6 +60,17 @@ async def save_msg_mapping(
         )
 
     await _run_in_db(action, commit=True)
+
+
+async def get_message_sender_identity(source_channel_id: int, source_msg_id: int, target_channel_id: int) -> str | None:
+    if target_channel_id == -1:
+        owner_id = get_mapping_owner_id(-1)
+        return f"user:{owner_id}" if owner_id else None
+    row = await _fetchone(
+        "SELECT sender_identity FROM message_mappings WHERE source_channel_id = ? AND source_msg_id = ? AND target_channel_id = ?",
+        (source_channel_id, source_msg_id, target_channel_id),
+    )
+    return row[0] if row else None
 
 
 async def prepare_message_delivery(

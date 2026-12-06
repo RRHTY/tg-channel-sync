@@ -48,7 +48,7 @@ class AlbumFilterTextTests(unittest.IsolatedAsyncioTestCase):
                      patch.object(tg_bot_events, 'resolve_reply_for_forward', AsyncMock(return_value=None)), \
                      patch.object(tg_bot_events, 'build_link_rewrite_context', AsyncMock(return_value={})), \
                      patch.object(tg_bot_events, 'rewrite_message_links', AsyncMock(side_effect=lambda text, *_: (text, 0))), \
-                     patch.object(tg_bot_events, '_send_realtime_media_group_upload', AsyncMock(return_value=[9])) as upload, \
+                     patch.object(tg_bot_events, '_send_realtime_media_group_upload', AsyncMock(return_value=SimpleNamespace(value=[9], sender_identity="user:999"))) as upload, \
                      patch('database.apply_message_filters', AsyncMock(return_value=(False, 'new'))), \
                      patch('database.add_msg_log', AsyncMock()), \
                      patch('database.save_msg_mapping', AsyncMock()):

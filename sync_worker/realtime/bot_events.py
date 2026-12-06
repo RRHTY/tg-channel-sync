@@ -2,7 +2,6 @@
 import asyncio
 import logging
 from aiogram.types import Message
-from aiogram.types import ReplyParameters
 from pyrogram.enums import ParseMode
 import database as db
 from app_config import get_config
@@ -15,7 +14,13 @@ from services.sync_services import is_saved_messages_target
 from services.sync_services import resolve_destination_chat_id
 from services.sync_services import resolve_reply_for_forward
 from services.sync_services import rewrite_message_links
+from services.message_senders import resolve_message_editor, sender_identity
 from sync_worker.core.text import prepend_source_header_html
+from sync_worker.core.media import get_reply_source_msg_id
+from sync_worker.rich_messages import get_rich_message
+from sync_worker.rich_messages.realtime import sync_rich_post, sync_rich_edit
+from sync_worker.realtime.bot_album import build_cached_album_media, album_reply_parameters
+from sync_worker.realtime.bot_edit import edit_realtime_message
 from telegram_runtime import state
 from sync_worker.realtime.bot_media import (
     get_chat_name,
@@ -96,22 +101,24 @@ async def _process_realtime_media_group(cache_key, source_id, target_mappings, c
     for target_mapping in target_mappings:
         target_id = target_mapping["target_id"]
         target_type = str(target_mapping.get("target_type", "") or "channel")
+        reply_to_id = None
+        captions = [filtered_captions[item.message_id] for item in group]
         saved_operation = await begin_saved_messages_operation(target_type, target_id)
         try:
             # 收藏夹目标：chat_id 为当前辅助账号 own id（即时解析），target_id 仍是 DB 键（sentinel）。
             chat_id = await resolve_destination_chat_id(target_type, target_id, state.pyro_user_app)
             realtime_options = _realtime_sync_options(target_mapping)
-            reply_to_id = await resolve_reply_for_forward(source_id, target_id, group[0].message_id, getattr(group[0], "reply_to_message_id", None))
+            reply_to_id = await resolve_reply_for_forward(source_id, target_id, group[0].message_id, get_reply_source_msg_id(group[0], "realtime"))
+            captions = []
+            target_captions_changed = captions_changed
+            link_context = await build_link_rewrite_context(state.aiogram_bot, source_id, target_id)
+            for item in group:
+                item_text = prepend_source_header_html(filtered_captions[item.message_id], item, enabled=include_external_source_header)
+                item_text, _ = await rewrite_message_links(item_text, source_id, link_context)
+                captions.append(item_text)
+                target_captions_changed = target_captions_changed or item_text != (item.html_text if item.text or item.caption else "")
             if any(_realtime_needs_reupload(get_msg_type(item), realtime_options) for item in group):
-                captions = []
-                link_context = await build_link_rewrite_context(state.aiogram_bot, source_id, target_id)
-                for item in group:
-                    item_text = filtered_captions[item.message_id]
-                    if include_external_source_header:
-                        item_text = prepend_source_header_html(item_text, item, enabled=True)
-                    item_text, _ = await rewrite_message_links(item_text, source_id, link_context)
-                    captions.append(item_text)
-                sent_ids = await _send_realtime_media_group_upload(
+                sent = await _send_realtime_media_group_upload(
                     source_id,
                     chat_id,
                     group,
@@ -120,87 +127,68 @@ async def _process_realtime_media_group(cache_key, source_id, target_mappings, c
                     quote_data,
                     realtime_options,
                 )
-                if not sent_ids:
+                if sent is None:
                     continue
-                for original, sent_id in zip(group, sent_ids):
-                    await db.save_msg_mapping(source_id, original.message_id, target_id, sent_id)
+                for original, sent_id in zip(group, sent.value):
+                    await db.save_msg_mapping(source_id, original.message_id, target_id, sent_id,
+                                              sender_identity=sent.sender_identity)
                 await db.add_msg_log("SEND_GROUP", f"源频道:{source_id} | 目标频道:{target_id} | 媒体组消息ID:{msg_ids} | 重传成功")
                 continue
-            # 如果启用外部来源前缀，需要逐条复制并添加前缀
-            if include_external_source_header or captions_changed:
-                await db.add_msg_log("WARN", f"目标频道:{target_id} | 媒体组说明需改写，使用逐条复制模式")
-                for item in group:
-                    try:
-                        item_text = filtered_captions[item.message_id]
-                        # 添加外部来源前缀
-                        prefixed_text = prepend_source_header_html(item_text, item, enabled=include_external_source_header)
-
-                        kwargs = {"chat_id": target_id, "from_chat_id": source_id, "message_id": item.message_id}
-                        if prefixed_text != (item.html_text if item.text or item.caption else ""):
-                            kwargs["caption"] = prefixed_text
-                            kwargs["parse_mode"] = "HTML"
-                        if reply_to_id:
-                            kwargs["reply_to_message_id"] = reply_to_id
-                        if quote_data and reply_to_id:
-                            kwargs["quote_text"] = quote_data["text"]
-                            if quote_data.get("entities"):
-                                kwargs["quote_entities"] = quote_data["entities"]
-                        copied = await execute_with_network_retry(
-                            lambda: state.aiogram_bot.copy_message(**kwargs),
-                            action_label=f"实时逐条复制 {item.message_id}",
-                            log_tag="REALTIME_NETWORK_RETRY",
-                        )
-                        await db.save_msg_mapping(source_id, item.message_id, target_id, copied.message_id)
-                        await asyncio.sleep(1)
-                    except Exception as exc:
-                        await db.add_msg_log(
-                            "ERROR",
-                            f"源频道:{source_id} | 目标频道:{target_id} | 消息ID:{item.message_id} | 逐条发送失败: {exc}",
-                        )
+            if reply_to_id or target_captions_changed:
+                reply_parameters = album_reply_parameters(reply_to_id, quote_data)
+                if len(group) > 1:
+                    # copyMessages 不支持回复或改写说明；file_id 组发送保留相册结构。
+                    media = build_cached_album_media(group, captions)
+                    copied_ids = await execute_with_network_retry(
+                        lambda: state.aiogram_bot.send_media_group(
+                            chat_id=target_id, media=media, reply_parameters=reply_parameters,
+                        ),
+                        action_label=f"实时媒体组发送 {group[0].message_id}",
+                        log_tag="REALTIME_NETWORK_RETRY",
+                    )
+                else:
+                    # 类型筛选后只剩一项时，Telegram 不接受单项 sendMediaGroup。
+                    copied = await execute_with_network_retry(
+                        lambda: state.aiogram_bot.copy_message(
+                            chat_id=target_id, from_chat_id=source_id, message_id=group[0].message_id,
+                            caption=captions[0], parse_mode="HTML", reply_parameters=reply_parameters,
+                        ),
+                        action_label=f"实时复制 {group[0].message_id}",
+                        log_tag="REALTIME_NETWORK_RETRY",
+                    )
+                    copied_ids = [copied]
             else:
-                # 正常的媒体组批量复制
-                kwargs = {"chat_id": target_id, "from_chat_id": source_id, "message_ids": msg_ids}
-                if reply_to_id:
-                    kwargs["reply_to_message_id"] = reply_to_id
-                if quote_data and reply_to_id:
-                    kwargs["quote_text"] = quote_data["text"]
-                    if quote_data.get("entities"):
-                        kwargs["quote_entities"] = quote_data["entities"]
                 copied_ids = await execute_with_network_retry(
-                    lambda: state.aiogram_bot.copy_messages(**kwargs),
+                    lambda: state.aiogram_bot.copy_messages(
+                        chat_id=target_id, from_chat_id=source_id, message_ids=msg_ids,
+                    ),
                     action_label=f"实时媒体组复制 {group[0].message_id}",
                     log_tag="REALTIME_NETWORK_RETRY",
                 )
-                for original, copied in zip(group, copied_ids):
-                    await db.save_msg_mapping(source_id, original.message_id, target_id, copied.message_id)
-                if quote_data and reply_to_id:
-                    await db.add_msg_log("QUOTE_GROUP_SEND", f"源频道:{source_id} | 目标频道:{target_id} | 组首消息ID:{group[0].message_id} | 已保留引用回复")
-                await db.add_msg_log("SEND_GROUP", f"源频道:{source_id} | 目标频道:{target_id} | 媒体组消息ID:{msg_ids} | 转发成功")
+            for original, copied in zip(group, copied_ids):
+                await db.save_msg_mapping(source_id, original.message_id, target_id, copied.message_id,
+                                          sender_identity=sender_identity(state.aiogram_bot))
+            if quote_data and reply_to_id:
+                await db.add_msg_log("QUOTE_GROUP_SEND", f"源频道:{source_id} | 目标频道:{target_id} | 组首消息ID:{group[0].message_id} | 已保留引用回复")
+            await db.add_msg_log("SEND_GROUP", f"源频道:{source_id} | 目标频道:{target_id} | 媒体组消息ID:{msg_ids} | 转发成功")
         except Exception as exc:
             await db.add_msg_log("WARN", f"目标频道:{target_id} | 媒体组整组复制失败，已改为逐条复制: {exc}")
-            for item in group:
+            for index, item in enumerate(group):
                 try:
-                    item_text = filtered_captions[item.message_id]
-                    # 如果启用外部来源前缀，添加前缀
-                    if include_external_source_header:
-                        item_text = prepend_source_header_html(item_text, item, enabled=True)
+                    item_text = captions[index]
 
                     kwargs = {"chat_id": target_id, "from_chat_id": source_id, "message_id": item.message_id}
                     if item_text != (item.html_text if item.text or item.caption else ""):
                         kwargs["caption"] = item_text
                         kwargs["parse_mode"] = "HTML"
-                    if reply_to_id:
-                        kwargs["reply_to_message_id"] = reply_to_id
-                    if quote_data and reply_to_id:
-                        kwargs["quote_text"] = quote_data["text"]
-                        if quote_data.get("entities"):
-                            kwargs["quote_entities"] = quote_data["entities"]
+                    kwargs["reply_parameters"] = album_reply_parameters(reply_to_id, quote_data)
                     copied = await execute_with_network_retry(
                         lambda: state.aiogram_bot.copy_message(**kwargs),
                         action_label=f"实时媒体组回退逐条复制 {item.message_id}",
                         log_tag="REALTIME_NETWORK_RETRY",
                     )
-                    await db.save_msg_mapping(source_id, item.message_id, target_id, copied.message_id)
+                    await db.save_msg_mapping(source_id, item.message_id, target_id, copied.message_id,
+                                              sender_identity=sender_identity(state.aiogram_bot))
                     await asyncio.sleep(1)
                 except Exception as item_exc:
                     await db.add_msg_log(
@@ -228,6 +216,10 @@ async def handle_new_post(message: Message):
 
     target_mappings = await db.get_target_channel_mappings(source_id, source_mode="bot")
     if not target_mappings:
+        return
+
+    if get_rich_message(message) is not None:
+        await sync_rich_post(message, target_mappings, state.aiogram_bot, state.pyro_user_app)
         return
 
     chat_name = get_chat_name(message.chat)
@@ -271,13 +263,15 @@ async def handle_new_post(message: Message):
 
             if rewrite_count:
                 await db.add_msg_log("LINK_REWRITE", f"源频道:{source_id} | 目标频道:{target_id} | 消息链接改写:{rewrite_count}处")
-            reply_to_id = await resolve_reply_for_forward(source_id, target_id, message.message_id, getattr(message, "reply_to_message_id", None))
+            reply_to_id = await resolve_reply_for_forward(source_id, target_id, message.message_id, get_reply_source_msg_id(message, "realtime"))
 
             sent_id = None
+            actual_sender = sender_identity(state.aiogram_bot)
             if not has_media and realtime_options["sender"] == "user":
-                sent_id = await _send_realtime_text_with_identity(chat_id, target_html, reply_to_id, quote_data, realtime_options)
+                sent = await _send_realtime_text_with_identity(chat_id, target_html, reply_to_id, quote_data, realtime_options)
+                sent_id, actual_sender = sent.value, sent.sender_identity
             elif has_media and _realtime_needs_reupload(msg_type, realtime_options):
-                sent_id = await _send_realtime_media_upload(
+                sent = await _send_realtime_media_upload(
                     source_id,
                     chat_id,
                     message,
@@ -287,25 +281,15 @@ async def handle_new_post(message: Message):
                     quote_data,
                     realtime_options,
                 )
+                if sent is not None:
+                    sent_id, actual_sender = sent.value, sent.sender_identity
             elif target_html != text_html:
                 kwargs = {"chat_id": target_id, "parse_mode": "HTML"}
                 if not has_media:
                     kwargs["text"] = target_html
                 else:
                     kwargs.update({"from_chat_id": source_id, "message_id": message.message_id, "caption": target_html})
-                if reply_to_id:
-                    kwargs["reply_to_message_id"] = reply_to_id
-                if quote_data and reply_to_id and not has_media:
-                    kwargs.pop("reply_to_message_id", None)
-                    kwargs["reply_parameters"] = ReplyParameters(
-                        message_id=reply_to_id,
-                        quote=quote_data["text"],
-                        quote_position=quote_data.get("position"),
-                    )
-                elif quote_data and reply_to_id:
-                    kwargs["quote_text"] = quote_data["text"]
-                    if quote_data.get("entities"):
-                        kwargs["quote_entities"] = quote_data["entities"]
+                kwargs["reply_parameters"] = album_reply_parameters(reply_to_id, quote_data)
                 copied = await execute_with_network_retry(
                     lambda: state.aiogram_bot.send_message(**kwargs) if not has_media else state.aiogram_bot.copy_message(**kwargs),
                     action_label=f"实时消息发送 {message.message_id}",
@@ -314,12 +298,7 @@ async def handle_new_post(message: Message):
                 sent_id = copied.message_id
             else:
                 kwargs = {"chat_id": target_id, "from_chat_id": source_id, "message_id": message.message_id}
-                if reply_to_id:
-                    kwargs["reply_to_message_id"] = reply_to_id
-                if quote_data and reply_to_id:
-                    kwargs["quote_text"] = quote_data["text"]
-                    if quote_data.get("entities"):
-                        kwargs["quote_entities"] = quote_data["entities"]
+                kwargs["reply_parameters"] = album_reply_parameters(reply_to_id, quote_data)
                 copied = await execute_with_network_retry(
                     lambda: state.aiogram_bot.copy_message(**kwargs),
                     action_label=f"实时消息复制 {message.message_id}",
@@ -329,7 +308,8 @@ async def handle_new_post(message: Message):
 
             if sent_id is None:
                 continue
-            await db.save_msg_mapping(source_id, message.message_id, target_id, sent_id)
+            await db.save_msg_mapping(source_id, message.message_id, target_id, sent_id,
+                                      sender_identity=actual_sender)
             if quote_data and reply_to_id:
                 await db.add_msg_log("QUOTE_SEND", f"源频道:{source_id} | 目标频道:{target_id} | 消息ID:{message.message_id} | 已保留引用回复")
             await db.add_msg_log("SEND", f"源频道:{source_id} | 消息ID:{message.message_id} | 目标频道:{target_id} | 新消息ID:{sent_id} | 转发成功")
@@ -339,7 +319,6 @@ async def handle_new_post(message: Message):
             await finish_saved_messages_operation(saved_operation)
 
 
-@state.dp.message()
 async def debug_log_bot_message(message: Message):
     if not _debug_terminal_logs_enabled():
         return
@@ -357,6 +336,20 @@ async def debug_log_bot_message(message: Message):
     )
 
 
+@state.dp.message()
+async def handle_bot_message(message: Message):
+    # 群消息走普通 message 更新；私聊继续只记录调试信息。
+    await debug_log_bot_message(message)
+    if message.chat.type in {"group", "supergroup"}:
+        await handle_new_post(message)
+
+
+@state.dp.edited_message()
+async def handle_group_edit(message: Message):
+    if message.chat.type in {"group", "supergroup"}:
+        await handle_edited_post(message)
+
+
 @state.dp.edited_channel_post()
 async def handle_edited_post(message: Message):
     if state.aiogram_bot is None:
@@ -366,6 +359,10 @@ async def handle_edited_post(message: Message):
     msg_id = message.message_id
     target_mappings = await db.get_all_target_msg_mappings(source_id, msg_id)
     if not target_mappings:
+        return
+
+    if get_rich_message(message) is not None:
+        await sync_rich_edit(message, target_mappings, state.aiogram_bot, state.pyro_user_app)
         return
 
     has_media = get_msg_type(message) != "text"
@@ -383,19 +380,14 @@ async def handle_edited_post(message: Message):
             link_context = await build_link_rewrite_context(state.aiogram_bot, source_id, target_id)
             target_html, rewrite_count = await rewrite_message_links(new_html, source_id, link_context)
             chat_id = await resolve_destination_chat_id(target_type, target_id, state.pyro_user_app)
-            kwargs = {"chat_id": chat_id, "message_id": target_msg_id}
-            if is_saved_messages_target(target_type, target_id):
-                kwargs["parse_mode"] = ParseMode.HTML
-                if message.text:
-                    await state.pyro_user_app.edit_message_text(text=target_html, **kwargs)
-                else:
-                    await state.pyro_user_app.edit_message_caption(caption=target_html, **kwargs)
-            else:
-                kwargs["parse_mode"] = "HTML"
-                if message.text:
-                    await state.aiogram_bot.edit_message_text(text=target_html, **kwargs)
-                else:
-                    await state.aiogram_bot.edit_message_caption(caption=target_html, **kwargs)
+            editor, as_user = await resolve_message_editor(
+                source_id, msg_id, target_id, target_msg_id, target_type,
+                state.aiogram_bot, state.pyro_user_app,
+            )
+            await edit_realtime_message(
+                editor, chat_id, target_msg_id,
+                target_html, has_media, as_user=as_user,
+            )
             if rewrite_count:
                 await db.add_msg_log("LINK_REWRITE", f"源频道:{source_id} | 目标频道:{target_id} | 消息链接改写:{rewrite_count}处")
             await db.add_msg_log("EDIT", f"源消息ID:{msg_id} | 目标频道:{target_id} | 目标消息ID:{target_msg_id} | 编辑成功")

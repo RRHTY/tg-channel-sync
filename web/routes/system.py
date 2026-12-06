@@ -1,6 +1,6 @@
 """首页、配置、版本和服务控制接口。"""
 import asyncio
-from fastapi import Request
+from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse
 import database as db
 from app_config import get_config
@@ -40,8 +40,13 @@ async def get_runtime_config():
 
 @router.post("/api/config")
 async def update_runtime_config(request: Request):
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=415, detail="配置请求需要 application/json")
     payload = await request.json()
-    config = save_config(payload)
+    try:
+        config = save_config(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     configure_terminal_logging()
     return {"status": "success", "message": "配置已保存", "config": config}
 

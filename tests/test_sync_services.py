@@ -864,7 +864,7 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
                     spoiler_flags=[True, False],
                 )
 
-            self.assertEqual(result, [11, 12])
+            self.assertEqual(result.value, [11, 12])
             mock_build_group.assert_called_once_with(
                 downloaded_files,
                 ["caption", ""],

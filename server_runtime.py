@@ -5,6 +5,8 @@ import threading
 import time
 import urllib.request
 from asyncio import Event
+from ipaddress import ip_address
+from urllib.parse import urlsplit
 
 import webbrowser
 
@@ -15,6 +17,21 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8011
 SERVER_HOST_ENV = "TG_SYNC_HOST"
 SERVER_PORT_ENV = "TG_SYNC_PORT"
+
+
+def parse_server_authority(value: str) -> tuple[str, int | None]:
+    """解析访问域名/IP及端口，供配置保存与请求来源检查共用。"""
+    if not value or any(char.isspace() or char in "/\\?#@*" for char in value):
+        raise ValueError("访问地址应为域名或 IP，可附带端口，不能包含 URL 或通配符")
+    parsed = urlsplit("//" + value)
+    host, port = parsed.hostname, parsed.port
+    if not host or value.endswith(":"):
+        raise ValueError("访问地址缺少主机或端口")
+    if ":" in host:
+        host = ip_address(host).compressed
+    else:
+        host = host.encode("idna").decode("ascii").lower()
+    return host, port
 
 
 def _normalize_host(value, default: str = DEFAULT_HOST) -> str:

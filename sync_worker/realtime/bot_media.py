@@ -5,6 +5,7 @@ from pyrogram.enums import ParseMode
 import database as db
 from app_config import get_config
 from services.sync_services import execute_with_network_retry
+from services.message_senders import SentResult, sender_identity
 from sync_worker.core.media import has_media_spoiler
 from sync_worker.core.progress import ProgressFSInputFile
 from sync_worker.core.progress import UploadProgressTracker
@@ -14,6 +15,7 @@ from sync_worker.media import prepare_media_for_send
 from sync_worker.runtime import TEMP_DIR
 from sync_worker.senders import build_bot_media_group
 from sync_worker.senders import build_user_media_group
+from sync_worker.senders import send_user_media_group
 from sync_worker.senders import dynamic_send
 from sync_worker.senders import resolve_upload_target
 from sync_worker.senders import should_fallback_to_user
@@ -111,7 +113,7 @@ async def _send_realtime_text_with_identity(chat_id, text_html, reply_to_id, quo
         action_label=f"实时文本发送 {chat_id}",
         log_tag="REALTIME_NETWORK_RETRY",
     )
-    return sent.message_id if sender == "bot" else sent.id
+    return SentResult(sent.message_id if sender == "bot" else sent.id, sender_identity(client))
 
 
 def _realtime_should_fallback_to_user(options: dict) -> bool:
@@ -150,7 +152,7 @@ async def _send_realtime_media_via_user(chat_id, msg_type, file_path, text_html,
         action_label=label_prefix,
         log_tag="REALTIME_NETWORK_RETRY",
     )
-    return sent.id
+    return SentResult(sent.id, sender_identity(state.pyro_user_app))
 
 
 async def _send_realtime_media_group_via_user(chat_id, downloaded_files, captions, reply_to_id, quote_data, action_label, spoiler_flags=None):
@@ -173,11 +175,11 @@ async def _send_realtime_media_group_via_user(chat_id, downloaded_files, caption
         client=state.pyro_user_app,
     )
     sent_msgs = await execute_with_network_retry(
-        lambda: state.pyro_user_app.send_media_group(**kwargs),
+        lambda: send_user_media_group(state.pyro_user_app, **kwargs),
         action_label=action_label,
         log_tag="REALTIME_NETWORK_RETRY",
     )
-    return [sent.id for sent in sent_msgs]
+    return SentResult([sent.id for sent in sent_msgs], sender_identity(state.pyro_user_app))
 
 
 async def _send_realtime_media_upload(source_id, chat_id, message, msg_type, text_html, reply_to_id, quote_data, options):
@@ -223,7 +225,7 @@ async def _send_realtime_media_upload(source_id, chat_id, message, msg_type, tex
                     log_tag="REALTIME_NETWORK_RETRY",
                 )
                 await note_upload_success(client, file_size)
-                return sent.message_id
+                return SentResult(sent.message_id, sender_identity(client))
             except Exception as exc:
                 retry_after = parse_retry_after_seconds(exc)
                 if retry_after is not None:
@@ -295,7 +297,7 @@ async def _send_realtime_media_group_upload(source_id, chat_id, group, captions,
                     log_tag="REALTIME_NETWORK_RETRY",
                 )
                 await note_upload_success(client, sum(file_sizes))
-                return [sent.message_id for sent in sent_msgs]
+                return SentResult([sent.message_id for sent in sent_msgs], sender_identity(client))
             except Exception as exc:
                 retry_after = parse_retry_after_seconds(exc)
                 if retry_after is not None:
