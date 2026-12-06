@@ -163,7 +163,6 @@ fieldset.form-surface { min-width: 0; border: 0; padding: 0; margin: 0; }
 .inline-actions button:hover { text-decoration: underline; }
 .inline-actions .danger-text { color: #b33d4c; }
 button:disabled { cursor: not-allowed; opacity: .55; }
-html { scroll-behavior: smooth; }
 body {
     min-height: 100vh;
     margin: 0;

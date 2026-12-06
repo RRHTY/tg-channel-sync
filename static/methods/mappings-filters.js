@@ -54,7 +54,6 @@
       Object.assign(this.syncForm, { mode: "api", source_id: String(item.source_id), target_id: String(item.target_id), target_type: item.target_type, force_send: "0" });
       this.selectWorkspace("history");
       this.$nextTick(() => {
-        if (!this.isSinglePage) document.getElementById("history-sync")?.scrollIntoView({ behavior: "smooth", block: "start" });
         document.querySelector("#history-sync .sync-range input")?.focus({ preventScroll: true });
       });
       this.showToast("已填入源和目标，请检查范围后启动");

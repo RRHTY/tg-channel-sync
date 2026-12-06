@@ -82,12 +82,8 @@ for (const [input, expected] of [
 }
 ''')
 
-    def test_single_layout_navigation_scrolls_and_focuses_target(self):
+    def test_single_layout_navigation_focuses_target_without_page_scrolling(self):
         self.run_node(r'''
-context.window.matchMedia = query => {
-  assert.equal(query, '(prefers-reduced-motion: reduce)');
-  return {matches: false};
-};
 const value = state('single');
 value.currentView = 'settings';
 for (const section of ['history', 'automatic', 'filters', 'logs']) {
@@ -99,21 +95,37 @@ for (const section of ['history', 'automatic', 'filters', 'logs']) {
   assert.equal(hashWrites.at(-1)[2], '/?source=local#' + section);
   assert.equal(heading.tabIndex, -1);
   assert.deepEqual(plain(focusCalls.at(-1)), {section, options: {preventScroll: true}});
-  assert.deepEqual(plain(scrollCalls.at(-1)), {section, options: {block: 'start', behavior: 'smooth'}});
+  assert.equal(scrollCalls.length, 0);
 }
-assert.equal(scrollCalls.length, 4);
 ''')
 
-    def test_single_layout_respects_reduced_motion_and_missing_media_api(self):
+    def test_refresh_restores_workspace_without_page_scrolling_and_keeps_log_autoscroll(self):
         self.run_node(r'''
-addPanel('history');
-const value = state('single');
-context.window.matchMedia = () => ({matches: true});
-value.selectWorkspace('history');
-assert.equal(scrollCalls.at(-1).options.behavior, 'auto');
-delete context.window.matchMedia;
-value.selectWorkspace('history');
-assert.equal(scrollCalls.at(-1).options.behavior, 'smooth');
+(async () => {
+  for (const layout of ['single', 'sidebar']) {
+    for (const section of ['automatic', 'filters', 'logs']) {
+      context.window.location.hash = '#' + section;
+      const value = state(layout);
+      addPanel(section);
+      const logPanel = {scrollTop: 0, scrollHeight: 900, getClientRects: () => [{}]};
+      panels.set('sys-log-panel', logPanel);
+      for (const method of [
+        'loadConfig', 'loadSetupStatus', 'fetchAppInfo', 'loadMappings', 'loadFilters',
+        'loadSettings', 'loadUserAuthStatus', 'loadSystemLogs', 'loadMessageLogs',
+        'loadLastSyncParams', 'loadSyncPresets',
+      ]) value[method] = async () => {};
+      await value.bootstrap();
+      assert.equal(value.workspaceSection, section);
+      assert.equal(value.currentView, 'home');
+      assert.equal(value.bootstrapReady, true);
+      assert.equal(scrollCalls.length, 0);
+      if (section === 'logs') {
+        assert.equal(logPanel.scrollTop, 900);
+        assert.equal(value.workspaceLogsOpened, true);
+      }
+    }
+  }
+})().catch(error => {console.error(error); process.exitCode = 1;});
 ''')
 
     def test_sidebar_navigation_updates_hash_and_focus_without_scrolling(self):
@@ -163,7 +175,7 @@ assert.equal(value.workspaceLogsOpened, true);
 value.selectWorkspace('history');
 value.selectWorkspace('logs');
 assert.equal(logScrolls, 1);
-assert.deepEqual(scrollCalls.map(call => call.section), ['history', 'logs']);
+assert.equal(scrollCalls.length, 0);
 ''')
 
     def test_visible_logs_initialize_once_and_navigation_keeps_reading_position(self):
@@ -196,7 +208,7 @@ value.selectWorkspace('logs');
 assert.equal(system.scrollTop, 120);
 assert.equal(message.scrollTop, 40);
 assert.equal(value.workspaceSection, 'logs');
-assert.equal(scrollCalls.at(-1).section, 'logs');
+assert.equal(scrollCalls.length, 0);
 ''')
 
     def test_first_home_after_switch_to_single_initializes_logs_once(self):

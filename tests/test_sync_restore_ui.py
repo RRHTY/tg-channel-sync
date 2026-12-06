@@ -34,7 +34,8 @@ state.clearLastSyncParams(); assert.equal(stored, null); assert.equal(state.last
     def test_mapping_opens_history_without_overwriting_running_task(self):
         script = r'''
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
-const element = {querySelector:()=>({focus(){}}), scrollIntoView(){}};
+const scrollCalls = [];
+const element = {querySelector:()=>({focus(){}}), scrollIntoView(){scrollCalls.push(true);}};
 const context = {window:{TgcsApi:{}}, document:{getElementById:()=>element, querySelector:()=>({focus(){}})}, history:{replaceState(){}}, location:{pathname:'/',search:''}};
 vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app-methods.js'), context);
 const state = {...context.window.TgcsAppMethods, syncForm:{force_send:'1'}, syncStatus:{is_syncing:false}, syncStarting:false, workspaceSection:'automatic', currentView:'home', $nextTick:fn=>fn(), showToast(){}};
@@ -43,6 +44,7 @@ assert.equal(state.workspaceSection, 'history');
 assert.equal(state.syncForm.source_id, '-123');
 assert.equal(state.syncForm.target_type, 'saved');
 assert.equal(state.syncForm.force_send, '0');
+assert.equal(scrollCalls.length, 0);
 state.syncStarting = true; state.workspaceSection = 'automatic';
 state.useMapping({source_id:-999, target_id:-888, target_type:'channel'});
 assert.equal(state.workspaceSection, 'automatic');

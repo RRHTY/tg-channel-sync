@@ -62,9 +62,6 @@
           heading.tabIndex = -1;
           heading.focus({ preventScroll: true });
         }
-        if (this.isSinglePage) {
-          panel?.scrollIntoView({ block: "start", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth" });
-        }
         if (section === "logs" && !this.workspaceLogsOpened) {
           this.workspaceLogsOpened = true;
           this.scrollLogsToBottom();
