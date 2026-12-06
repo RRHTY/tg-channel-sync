@@ -1,3 +1,6 @@
+from storage import connection as db_connection
+from storage import schema as db_schema
+from storage import state as db_state
 import sqlite3
 import tempfile
 import unittest
@@ -13,14 +16,14 @@ from sync_worker.clone import process as history
 class HistoryDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / "temp")
-        self.original_db = database.DB_FILE
-        self.original_dirs = database.ensure_runtime_dirs
-        self.session_patch = patch.object(database, "pyrogram_user_session_base", return_value=Path(self.temp.name) / "fake-session", create=True)
+        self.original_db = db_state.DB_FILE
+        self.original_dirs = db_connection.ensure_runtime_dirs
+        self.session_patch = patch.object(db_schema, "pyrogram_user_session_base", return_value=Path(self.temp.name) / "fake-session", create=True)
         self.session_patch.start()
         database.clear_saved_message_account()
         await database.close_db()
-        database.DB_FILE = str(Path(self.temp.name) / "data.db")
-        database.ensure_runtime_dirs = lambda: None
+        db_state.DB_FILE = str(Path(self.temp.name) / "data.db")
+        db_connection.ensure_runtime_dirs = lambda: None
         await database.init_db()
         self.stack = ExitStack()
         self.stack.enter_context(patch.dict(history.sync_state, {"current": 0, "skipped": 0,
@@ -42,8 +45,8 @@ class HistoryDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.stack.close()
         await database.close_db()
-        database.DB_FILE = self.original_db
-        database.ensure_runtime_dirs = self.original_dirs
+        db_state.DB_FILE = self.original_db
+        db_connection.ensure_runtime_dirs = self.original_dirs
         database.clear_saved_message_account()
         self.session_patch.stop()
         self.temp.cleanup()

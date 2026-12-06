@@ -1,8 +1,8 @@
+import telegram_runtime.state as tg_state
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-import bot_engine
 from sync_worker.runtime.state import DeliveryGuard
 from sync_worker.senders.single import dynamic_send
 
@@ -11,8 +11,8 @@ class DeliveryClientSenderTests(unittest.IsolatedAsyncioTestCase):
     async def send_video(self, client, *, main_bot=None, upload_bots=None):
         guard = DeliveryGuard(10, 20, [1])
         progress = AsyncMock()
-        with patch.object(bot_engine, "aiogram_bot", main_bot), \
-             patch.object(bot_engine, "upload_bots", upload_bots or []), \
+        with patch.object(tg_state, "aiogram_bot", main_bot), \
+             patch.object(tg_state, "upload_bots", upload_bots or []), \
              patch("database.prepare_message_delivery", AsyncMock()) as prepare:
             await dynamic_send(
                 guard.wrap_client(client), "video", 20, "video-ref", "<tg-spoiler>hidden</tg-spoiler>", "HTML",

@@ -1,3 +1,5 @@
+import sync_worker.realtime.bot_events as tg_bot_events
+import telegram_runtime.state as tg_state
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -34,19 +36,19 @@ class AlbumFilterTextTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(reupload=reupload):
                 item = SimpleNamespace(message_id=1, text=None, caption='old', html_text='old', document=None, video=None)
                 bot = SimpleNamespace(copy_message=AsyncMock(return_value=SimpleNamespace(message_id=9)))
-                with patch.object(bot_engine, 'media_group_cache', {(1, 'album'): [item]}), \
-                     patch.object(bot_engine, 'aiogram_bot', bot), \
-                     patch.object(bot_engine, 'get_quote_payload', return_value=None), \
-                     patch.object(bot_engine, '_realtime_sync_options', return_value={'include_external_source_header':False}), \
-                     patch.object(bot_engine, 'get_msg_type', return_value='photo'), \
-                     patch.object(bot_engine, '_realtime_needs_reupload', return_value=reupload), \
-                     patch.object(bot_engine, 'begin_saved_messages_operation', AsyncMock()), \
-                     patch.object(bot_engine, 'finish_saved_messages_operation', AsyncMock()), \
-                     patch.object(bot_engine, 'resolve_destination_chat_id', AsyncMock(return_value=2)), \
-                     patch.object(bot_engine, 'resolve_reply_for_forward', AsyncMock(return_value=None)), \
-                     patch.object(bot_engine, 'build_link_rewrite_context', AsyncMock(return_value={})), \
-                     patch.object(bot_engine, 'rewrite_message_links', AsyncMock(side_effect=lambda text, *_: (text, 0))), \
-                     patch.object(bot_engine, '_send_realtime_media_group_upload', AsyncMock(return_value=[9])) as upload, \
+                with patch.object(tg_state, 'media_group_cache', {(1, 'album'): [item]}), \
+                     patch.object(tg_state, 'aiogram_bot', bot), \
+                     patch.object(tg_bot_events, 'get_quote_payload', return_value=None), \
+                     patch.object(tg_bot_events, '_realtime_sync_options', return_value={'include_external_source_header':False}), \
+                     patch.object(tg_bot_events, 'get_msg_type', return_value='photo'), \
+                     patch.object(tg_bot_events, '_realtime_needs_reupload', return_value=reupload), \
+                     patch.object(tg_bot_events, 'begin_saved_messages_operation', AsyncMock()), \
+                     patch.object(tg_bot_events, 'finish_saved_messages_operation', AsyncMock()), \
+                     patch.object(tg_bot_events, 'resolve_destination_chat_id', AsyncMock(return_value=2)), \
+                     patch.object(tg_bot_events, 'resolve_reply_for_forward', AsyncMock(return_value=None)), \
+                     patch.object(tg_bot_events, 'build_link_rewrite_context', AsyncMock(return_value={})), \
+                     patch.object(tg_bot_events, 'rewrite_message_links', AsyncMock(side_effect=lambda text, *_: (text, 0))), \
+                     patch.object(tg_bot_events, '_send_realtime_media_group_upload', AsyncMock(return_value=[9])) as upload, \
                      patch('database.apply_message_filters', AsyncMock(return_value=(False, 'new'))), \
                      patch('database.add_msg_log', AsyncMock()), \
                      patch('database.save_msg_mapping', AsyncMock()):

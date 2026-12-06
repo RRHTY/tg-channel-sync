@@ -11,7 +11,7 @@ class HashPerturbUiTests(unittest.TestCase):
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 let root;
 const context={window:{TgcsUi:{}},Vue:{createApp:x=>{root=x;return {mount(){}};}}};
-vm.runInNewContext(fs.readFileSync('static/app.js','utf8'),context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'),context);
 const panel=root.components.SyncPanel;
 const state={form:{mode:'api',hash_perturb:'0'},...panel.data()};
 state.selectMode=panel.methods.selectMode;

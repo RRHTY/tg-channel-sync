@@ -1,0 +1,159 @@
+"""频道映射接口；解析来源与保存映射的规则保持一致。"""
+import asyncio
+from typing import Literal
+from pydantic import BaseModel
+from pydantic import Field
+from fastapi import Form
+import database as db
+from services.channel_mapping_sources import resolve_mapping_source
+from services.sync_services import SAVED_MESSAGES_TARGET_ID
+from services.sync_services import format_channel_check_error
+from services.sync_services import resolve_chat_id
+from fastapi import APIRouter
+from web import runtime
+
+router = APIRouter()
+
+
+@router.get("/api/mappings")
+async def get_mappings():
+    mappings = [
+        {
+            "source_id": row[0],
+            "target_id": row[1],
+            "realtime_sender": row[2] or "bot",
+            "realtime_fallback_to_user": bool(row[3]),
+            "realtime_hash_perturb": bool(row[4]),
+            "source_mode": row[5] or "bot",
+            "source_ref": row[6] or "",
+            "last_polled_message_id": int(row[7] or 0),
+            "target_type": row[8] or "channel",
+            "enabled": bool(row[9]),
+            "source_title": row[10] or row[6] or str(row[0]),
+            "target_title": row[11] or ("收藏夹" if row[8] == "saved" else str(row[1])),
+        }
+        for row in await db.get_all_channel_mappings()
+    ]
+    grouped = {}
+    for item in mappings:
+        target_id = item["target_id"]
+        grouped.setdefault(target_id, []).append(item)
+    grouped_mappings = [
+        {"target_id": target_id, "sources": sorted(sources, key=lambda item: item["source_id"])}
+        for target_id, sources in sorted(grouped.items(), key=lambda pair: pair[0])
+    ]
+    return {"mappings": mappings, "grouped_mappings": grouped_mappings}
+
+
+@router.post("/api/mappings")
+async def add_mapping(
+    source_id: str = Form(...),
+    target_id: str = Form(...),
+    realtime_sender: str = Form("bot"),
+    realtime_fallback_to_user: str = Form("1"),
+    realtime_hash_perturb: str = Form("0"),
+    target_type: str = Form("channel"),
+):
+    try:
+        loaded_bot_engine = runtime._get_loaded_or_patched_bot_engine()
+        if loaded_bot_engine is None:
+            if runtime._bot_is_initializing():
+                return {"status": "error", "message": "Bot 初始化中，请稍后重试"}
+            loaded_bot_engine = await runtime._ensure_bot_engine_loaded()
+        if loaded_bot_engine.aiogram_bot is None and runtime._bot_is_initializing():
+            return {"status": "error", "message": "Bot 初始化中，请稍后重试"}
+        is_saved_target = str(target_type or "").strip() == "saved"
+        allow_public_user_fallback = realtime_fallback_to_user == "1"
+        src, source_mode, source_ref = await resolve_mapping_source(
+            loaded_bot_engine,
+            source_id,
+            allow_public_user_fallback=allow_public_user_fallback,
+        )
+        if is_saved_target:
+            # 收藏夹目标：Bot 无法发送到 Saved Messages，恒定由辅助账号(user)发送。
+            # target_id 存 sentinel 占位值（账号无关、跨重登录稳定），发送时再即时解析当前 own id。
+            user_app = getattr(loaded_bot_engine, "pyro_user_app", None)
+            if user_app is None or not getattr(user_app, "is_initialized", False):
+                message = "收藏夹目标需要先完成辅助账号登录"
+                await db.add_sys_log("WARNING", f"添加频道映射失败: {message} ({src} -> 收藏夹)")
+                return {"status": "error", "message": message}
+            tgt = SAVED_MESSAGES_TARGET_ID
+            mapping_sender = "user"
+        else:
+            tgt = await resolve_chat_id(loaded_bot_engine.aiogram_bot, target_id)
+            mapping_sender = "user" if source_mode == "public_user" else realtime_sender
+        if src == tgt:
+            message = "源频道和目标频道不能相同"
+            await db.add_sys_log("WARNING", f"添加频道映射失败: {message} ({src} -> {tgt})")
+            return {"status": "error", "message": message}
+        if await db.has_channel_mapping(src, tgt):
+            message = "该频道映射已存在，请先删除后重新添加"
+            await db.add_sys_log("WARNING", f"添加频道映射失败: {message} ({src} -> {tgt})")
+            return {"status": "error", "message": message}
+        if await db.would_create_channel_mapping_cycle(src, tgt):
+            message = "该映射会形成循环同步，已拒绝保存"
+            await db.add_sys_log("WARNING", f"添加频道映射失败: {message} ({src} -> {tgt})")
+            return {"status": "error", "message": message}
+        last_polled_message_id = 0
+        if source_mode == "public_user":
+            last_polled_message_id = await loaded_bot_engine.get_public_channel_last_message_id(source_ref)
+        await db.add_channel_mapping(
+            src,
+            tgt,
+            realtime_sender=mapping_sender,
+            realtime_fallback_to_user=realtime_fallback_to_user == "1",
+            realtime_hash_perturb=realtime_hash_perturb == "1",
+            source_mode=source_mode,
+            source_ref=source_ref,
+            last_polled_message_id=last_polled_message_id,
+            target_type="saved" if is_saved_target else "channel",
+        )
+        async def title_for(client, chat_id):
+            try:
+                chat = await asyncio.wait_for(client.get_chat(chat_id), 3)
+                return str(getattr(chat, "title", None) or getattr(chat, "first_name", None) or "")
+            except Exception:
+                return ""
+        source_title, target_title = await asyncio.gather(
+            title_for(loaded_bot_engine.pyro_user_app if source_mode == "public_user" else loaded_bot_engine.aiogram_bot, src),
+            title_for(loaded_bot_engine.aiogram_bot, tgt) if not is_saved_target else asyncio.sleep(0, result="收藏夹"),
+        )
+        await db.update_channel_mapping(src, tgt, source_title=source_title, target_title=target_title)
+        if source_mode == "public_user":
+            runtime._ensure_public_channel_polling(loaded_bot_engine)
+        mode_label = f"public:@{source_ref}" if source_mode == "public_user" else str(src)
+        target_label = "收藏夹" if is_saved_target else str(tgt)
+        await db.add_sys_log("INFO", f"添加频道映射: {mode_label} -> {target_label}")
+        return {"status": "success", "message": "映射规则添加成功"}
+    except Exception as exc:
+        message = format_channel_check_error(exc)
+        await db.add_sys_log("WARNING", f"添加频道映射失败: {message}")
+        return {"status": "error", "message": message}
+
+
+@router.delete("/api/mappings/{source_id}")
+async def delete_mapping(source_id: int, target_id: int | None = None):
+    await db.delete_channel_mapping(source_id, target_id=target_id)
+    return {"status": "success", "message": "规则已删除"}
+
+
+class MappingUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+    enabled: bool | None = None
+    realtime_sender: Literal["bot", "user"] | None = None
+    realtime_fallback_to_user: bool | None = None
+    realtime_hash_perturb: bool | None = None
+    source_title: str | None = Field(None, max_length=100)
+    target_title: str | None = Field(None, max_length=100)
+
+
+@router.patch("/api/mappings/{source_id}/{target_id}")
+async def update_mapping(source_id: int, target_id: int, payload: MappingUpdate):
+    row = next((r for r in await db.get_all_channel_mappings() if r[0] == source_id and r[1] == target_id), None)
+    if row is None:
+        return {"status": "error", "message": "映射不存在，请刷新列表"}
+    changes = payload.model_dump(exclude_none=True)
+    if row[5] == "public_user" or row[8] == "saved":
+        changes["realtime_sender"] = "user"
+    await db.update_channel_mapping(source_id, target_id, **changes)
+    return {"status": "success", "message": "映射已更新"}

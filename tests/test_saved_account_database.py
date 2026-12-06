@@ -1,3 +1,7 @@
+from storage import connection as db_connection
+from storage import logs as db_logs
+from storage import schema as db_schema
+from storage import state as db_state
 import sqlite3
 import tempfile
 import unittest
@@ -17,10 +21,10 @@ class SavedAccountDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.db_path = Path(self.temp_dir) / "account-data.db"
         self.session_base = Path(self.temp_dir) / "fake-user-session"
         await database.close_db()
-        self.stack.enter_context(patch.object(database, "DB_FILE", str(self.db_path)))
-        self.stack.enter_context(patch.object(database, "ensure_runtime_dirs", lambda: None))
-        self.stack.enter_context(patch.object(database, "get_config", return_value={"sync": {}}))
-        self.stack.enter_context(patch.object(database, "pyrogram_user_session_base", return_value=self.session_base, create=True))
+        self.stack.enter_context(patch.object(db_state, "DB_FILE", str(self.db_path)))
+        self.stack.enter_context(patch.object(db_connection, "ensure_runtime_dirs", lambda: None))
+        self.stack.enter_context(patch.object(db_logs, "get_config", return_value={"sync": {}}))
+        self.stack.enter_context(patch.object(db_schema, "pyrogram_user_session_base", return_value=self.session_base, create=True))
         if hasattr(database, "clear_saved_message_account"):
             database.clear_saved_message_account()
 
@@ -226,7 +230,7 @@ class SavedAccountDatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_missing_legacy_owner_is_frozen_unknown_and_warned_once(self):
         self.create_legacy_data()
-        with patch.object(database.logging, "getLogger") as logger:
+        with patch.object(db_logs.logging, "getLogger") as logger:
             await database.init_db()
             await database.init_db()
             logger.return_value.warning.assert_called_once()

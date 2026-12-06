@@ -1,3 +1,9 @@
+import sync_worker.realtime.bot_events as tg_bot_events
+import telegram_runtime.compat as tg_compat
+import telegram_runtime.state as tg_state
+from storage import connection as db_connection
+from storage import schema as db_schema
+from storage import state as db_state
 import inspect
 import unittest
 import tempfile
@@ -40,20 +46,20 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp_dir = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / "temp")
         self.db_path = Path(self.temp_dir.name) / "data.db"
-        self.original_db_file = database.DB_FILE
-        self.original_ensure_dirs = database.ensure_runtime_dirs
-        self.session_patch = patch.object(database, "pyrogram_user_session_base", return_value=Path(self.temp_dir.name) / "fake-session", create=True)
+        self.original_db_file = db_state.DB_FILE
+        self.original_ensure_dirs = db_connection.ensure_runtime_dirs
+        self.session_patch = patch.object(db_schema, "pyrogram_user_session_base", return_value=Path(self.temp_dir.name) / "fake-session", create=True)
         self.session_patch.start()
         database.clear_saved_message_account()
-        database.DB_FILE = str(self.db_path)
-        database.ensure_runtime_dirs = lambda: self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        db_state.DB_FILE = str(self.db_path)
+        db_connection.ensure_runtime_dirs = lambda: self.db_path.parent.mkdir(parents=True, exist_ok=True)
         await database.close_db()
         await database.init_db()
 
     async def asyncTearDown(self):
         await database.close_db()
-        database.DB_FILE = self.original_db_file
-        database.ensure_runtime_dirs = self.original_ensure_dirs
+        db_state.DB_FILE = self.original_db_file
+        db_connection.ensure_runtime_dirs = self.original_ensure_dirs
         database.clear_saved_message_account()
         self.session_patch.stop()
         self.temp_dir.cleanup()
@@ -290,7 +296,7 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(history._is_chat_forwards_restricted(Exception("other error")))
 
     def test_pyrofork_messages_compat_defaults_topics(self):
-        messages_cls = bot_engine.raw.types.messages.Messages
+        messages_cls = tg_compat.raw.types.messages.Messages
         topics_parameter = inspect.signature(messages_cls.__init__).parameters.get("topics")
         messages = messages_cls(messages=[], chats=[], users=[])
 
@@ -322,8 +328,8 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
             {"chat": chat, "from_user": user, "message_id": 9, "text": "hello", "caption": None},
         )()
 
-        with patch("bot_engine.get_config", return_value={"app": {"debug_terminal_logs": True}}), \
-             patch("bot_engine.logger") as mock_logger:
+        with patch("sync_worker.realtime.bot_events.get_config", return_value={"app": {"debug_terminal_logs": True}}), \
+             patch("sync_worker.realtime.bot_events.logger") as mock_logger:
             await bot_engine.debug_log_bot_message(message)
 
         mock_logger.debug.assert_called_once()
@@ -527,10 +533,10 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
 
         messages_cls = raw.types.messages.Messages
         if not bot_engine._pyrofork_messages_topics_required(messages_cls):
-            self.assertFalse(getattr(messages_cls, bot_engine.PYRO_TOPICS_COMPAT_FLAG, False))
+            self.assertFalse(getattr(messages_cls, tg_compat.PYRO_TOPICS_COMPAT_FLAG, False))
             return
         self.assertEqual(bot_engine._patch_pyrofork_messages_topics_default(), 0)
-        self.assertTrue(getattr(messages_cls, bot_engine.PYRO_TOPICS_COMPAT_FLAG, False))
+        self.assertTrue(getattr(messages_cls, tg_compat.PYRO_TOPICS_COMPAT_FLAG, False))
         self.assertEqual(list(messages_cls(messages=[], chats=[], users=[]).topics), [])
 
     def test_count_unmapped_group_accumulates_until_session_reset(self):
@@ -634,22 +640,22 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_mark_upload_bot_cooldown_sets_cooldown_and_logs(self):
         fake_client = object()
-        original_upload_bots = bot_engine.upload_bots
-        bot_engine.upload_bots = [{"client": fake_client, "label": "Bot#2", "cooldown_until": 0.0}]
+        original_upload_bots = tg_state.upload_bots
+        tg_state.upload_bots = [{"client": fake_client, "label": "Bot#2", "cooldown_until": 0.0}]
         try:
-            with patch("bot_engine.db.add_msg_log", AsyncMock()) as mock_add_msg_log:
+            with patch("telegram_runtime.bot_pool.db.add_msg_log", AsyncMock()) as mock_add_msg_log:
                 label = await bot_engine.mark_upload_bot_cooldown(fake_client, 12, "test")
             self.assertEqual(label, "Bot#2")
-            self.assertGreater(bot_engine.upload_bots[0]["cooldown_until"], 0.0)
+            self.assertGreater(tg_state.upload_bots[0]["cooldown_until"], 0.0)
             mock_add_msg_log.assert_awaited()
         finally:
-            bot_engine.upload_bots = original_upload_bots
+            tg_state.upload_bots = original_upload_bots
 
     async def test_acquire_upload_bot_allows_single_upload_to_cross_threshold(self):
         fake_client = object()
-        original_upload_bots = bot_engine.upload_bots
-        original_rr_index = bot_engine.upload_bot_rr_index
-        bot_engine.upload_bots = [{
+        original_upload_bots = tg_state.upload_bots
+        original_rr_index = tg_state.upload_bot_rr_index
+        tg_state.upload_bots = [{
             "client": fake_client,
             "label": "Bot#1",
             "window_started_at": 1000.0,
@@ -658,25 +664,25 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
             "disabled": False,
             "disabled_reason": "",
         }]
-        bot_engine.upload_bot_rr_index = 0
+        tg_state.upload_bot_rr_index = 0
         try:
-            with patch("bot_engine.get_config", return_value={"sync": {
+            with patch("telegram_runtime.bot_pool.get_config", return_value={"sync": {
                 "bot_rate_limit_enabled": True,
                 "bot_rate_limit_gb": 10,
                 "bot_rate_limit_window_hours": 24,
                 "bot_rate_limit_cooldown_minutes": 300,
             }}), \
-                 patch("bot_engine.time.time", return_value=1200.0):
+                 patch("telegram_runtime.bot_pool.time.time", return_value=1200.0):
                 selected = await bot_engine.acquire_upload_bot(15 * 1024 * 1024 * 1024, wait_if_unavailable=False)
             self.assertEqual(selected["client"], fake_client)
         finally:
-            bot_engine.upload_bots = original_upload_bots
-            bot_engine.upload_bot_rr_index = original_rr_index
+            tg_state.upload_bots = original_upload_bots
+            tg_state.upload_bot_rr_index = original_rr_index
 
     async def test_note_upload_success_locks_bot_after_threshold_reached(self):
         fake_client = object()
-        original_upload_bots = bot_engine.upload_bots
-        bot_engine.upload_bots = [{
+        original_upload_bots = tg_state.upload_bots
+        tg_state.upload_bots = [{
             "client": fake_client,
             "label": "Bot#1",
             "window_started_at": 1000.0,
@@ -686,25 +692,25 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
             "disabled_reason": "",
         }]
         try:
-            with patch("bot_engine.get_config", return_value={"sync": {
+            with patch("telegram_runtime.bot_pool.get_config", return_value={"sync": {
                 "bot_rate_limit_enabled": True,
                 "bot_rate_limit_gb": 10,
                 "bot_rate_limit_window_hours": 1,
                 "bot_rate_limit_cooldown_minutes": 5,
             }}), \
-                 patch("bot_engine.time.time", return_value=1200.0), \
-                 patch("bot_engine.db.add_msg_log", AsyncMock()) as mock_add_msg_log:
+                 patch("telegram_runtime.bot_pool.time.time", return_value=1200.0), \
+                 patch("telegram_runtime.bot_pool.db.add_msg_log", AsyncMock()) as mock_add_msg_log:
                 await bot_engine.note_upload_success(fake_client, 2 * 1024 * 1024 * 1024)
-            self.assertGreaterEqual(bot_engine.upload_bots[0]["uploaded_bytes"], 11 * 1024 * 1024 * 1024)
-            self.assertEqual(bot_engine.upload_bots[0]["cooldown_until"], 4600.0)
+            self.assertGreaterEqual(tg_state.upload_bots[0]["uploaded_bytes"], 11 * 1024 * 1024 * 1024)
+            self.assertEqual(tg_state.upload_bots[0]["cooldown_until"], 4600.0)
             mock_add_msg_log.assert_awaited()
         finally:
-            bot_engine.upload_bots = original_upload_bots
+            tg_state.upload_bots = original_upload_bots
 
     async def test_disable_upload_bot_marks_state_and_logs(self):
         fake_client = object()
-        original_upload_bots = bot_engine.upload_bots
-        bot_engine.upload_bots = [{
+        original_upload_bots = tg_state.upload_bots
+        tg_state.upload_bots = [{
             "client": fake_client,
             "label": "Bot#3",
             "window_started_at": 0.0,
@@ -714,19 +720,19 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
             "disabled_reason": "",
         }]
         try:
-            with patch("bot_engine.db.add_msg_log", AsyncMock()) as mock_add_msg_log:
+            with patch("telegram_runtime.bot_pool.db.add_msg_log", AsyncMock()) as mock_add_msg_log:
                 label = await bot_engine.disable_upload_bot(fake_client, "Unauthorized")
             self.assertEqual(label, "Bot#3")
-            self.assertTrue(bot_engine.upload_bots[0]["disabled"])
-            self.assertEqual(bot_engine.upload_bots[0]["disabled_reason"], "Unauthorized")
+            self.assertTrue(tg_state.upload_bots[0]["disabled"])
+            self.assertEqual(tg_state.upload_bots[0]["disabled_reason"], "Unauthorized")
             mock_add_msg_log.assert_awaited()
         finally:
-            bot_engine.upload_bots = original_upload_bots
+            tg_state.upload_bots = original_upload_bots
 
     async def test_rewrite_media_group_captions_adds_header_only_to_first_caption(self):
         """测试媒体组转发信息：有文字的在文字上加，没有文字的在第一个媒体上加"""
         from sync_worker.core.links import rewrite_media_group_captions
-        
+
         # 测试场景1：第一个没有 caption，第二个有 caption，第三个也有 caption
         # 应该只在第二个（第一个有文字的）上添加转发信息
         group1 = [
@@ -752,27 +758,27 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
                 "forward_sender_name": None,
             })(),
         ]
-        
-        with patch("sync_worker.core.links.bot_engine.aiogram_bot", FakeBot()):
+
+        with patch("sync_worker.core.links.telegram_state.aiogram_bot", FakeBot()):
             captions1, changed1, _ = await rewrite_media_group_captions(
                 -100123, -100456, group1, include_external_source_header=True
             )
-        
+
         # 第一个媒体没有 caption，应该返回空字符串
         self.assertEqual(captions1[0], "")
-        
+
         # 第二个媒体有 caption，应该添加转发信息
         self.assertIn("#转发自", captions1[1])
         self.assertIn("源频道", captions1[1])
         self.assertIn("第一条说明", captions1[1])
-        
+
         # 第三个媒体有 caption，但不应该添加转发信息（避免 TG 隐藏文字介绍）
         self.assertNotIn("#转发自", captions1[2])
         self.assertIn("第二条说明", captions1[2])
-        
+
         # 应该标记为已改变
         self.assertTrue(changed1)
-        
+
         # 测试场景2：所有媒体都没有 caption
         # 应该在第一个媒体上添加转发信息
         group2 = [
@@ -791,63 +797,63 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
                 "forward_sender_name": None,
             })(),
         ]
-        
-        with patch("sync_worker.core.links.bot_engine.aiogram_bot", FakeBot()):
+
+        with patch("telegram_runtime.state.aiogram_bot", FakeBot()):
             captions2, changed2, _ = await rewrite_media_group_captions(
                 -100123, -100456, group2, include_external_source_header=True
             )
-        
+
         # 第一个媒体应该添加转发信息（因为没有任何媒体有文字）
         self.assertIn("#转发自", captions2[0])
         self.assertIn("源频道", captions2[0])
-        
+
         # 第二个媒体不应该添加转发信息
         self.assertNotIn("#转发自", captions2[1])
-        
+
         # 应该标记为已改变
         self.assertTrue(changed2)
 
     async def test_realtime_media_group_queue_debounces_and_separates_sources(self):
-        original_cache = bot_engine.media_group_cache
-        original_tasks = bot_engine.media_group_tasks
-        original_delay = bot_engine.MEDIA_GROUP_FLUSH_DELAY_SECONDS
-        bot_engine.media_group_cache = {}
-        bot_engine.media_group_tasks = {}
-        bot_engine.MEDIA_GROUP_FLUSH_DELAY_SECONDS = 60
+        original_cache = tg_state.media_group_cache
+        original_tasks = tg_state.media_group_tasks
+        original_delay = tg_state.MEDIA_GROUP_FLUSH_DELAY_SECONDS
+        tg_state.media_group_cache = {}
+        tg_state.media_group_tasks = {}
+        tg_state.MEDIA_GROUP_FLUSH_DELAY_SECONDS = 60
         try:
             msg1 = type("Msg", (), {"media_group_id": "album", "message_id": 1})()
             msg2 = type("Msg", (), {"media_group_id": "album", "message_id": 2})()
             msg3 = type("Msg", (), {"media_group_id": "album", "message_id": 1})()
 
             await bot_engine._queue_realtime_media_group(msg1, -100111, [{"target_id": -100999}], "源1")
-            first_task = bot_engine.media_group_tasks[(-100111, "album")]
+            first_task = tg_state.media_group_tasks[(-100111, "album")]
             await bot_engine._queue_realtime_media_group(msg2, -100111, [{"target_id": -100999}], "源1")
             await asyncio.sleep(0)
             await bot_engine._queue_realtime_media_group(msg3, -100222, [{"target_id": -100999}], "源2")
 
-            self.assertEqual([m.message_id for m in bot_engine.media_group_cache[(-100111, "album")]], [1, 2])
-            self.assertEqual([m.message_id for m in bot_engine.media_group_cache[(-100222, "album")]], [1])
+            self.assertEqual([m.message_id for m in tg_state.media_group_cache[(-100111, "album")]], [1, 2])
+            self.assertEqual([m.message_id for m in tg_state.media_group_cache[(-100222, "album")]], [1])
             self.assertTrue(first_task.cancelled())
-            self.assertIn((-100111, "album"), bot_engine.media_group_tasks)
-            self.assertIn((-100222, "album"), bot_engine.media_group_tasks)
+            self.assertIn((-100111, "album"), tg_state.media_group_tasks)
+            self.assertIn((-100222, "album"), tg_state.media_group_tasks)
         finally:
-            for task in bot_engine.media_group_tasks.values():
+            for task in tg_state.media_group_tasks.values():
                 task.cancel()
             await asyncio.sleep(0)
-            bot_engine.media_group_cache = original_cache
-            bot_engine.media_group_tasks = original_tasks
-            bot_engine.MEDIA_GROUP_FLUSH_DELAY_SECONDS = original_delay
+            tg_state.media_group_cache = original_cache
+            tg_state.media_group_tasks = original_tasks
+            tg_state.MEDIA_GROUP_FLUSH_DELAY_SECONDS = original_delay
 
     async def test_realtime_user_media_group_passes_spoiler_flags(self):
         fake_sent = [type("Sent", (), {"id": 11})(), type("Sent", (), {"id": 12})()]
         fake_user = type("FakeUser", (), {"is_initialized": True, "send_media_group": AsyncMock()})()
-        original_user = bot_engine.pyro_user_app
-        bot_engine.pyro_user_app = fake_user
+        original_user = tg_state.pyro_user_app
+        tg_state.pyro_user_app = fake_user
         downloaded_files = [(object(), "a.jpg", "photo"), (object(), "b.jpg", "photo")]
         try:
-            with patch("bot_engine.os.path.getsize", return_value=10), \
-                 patch("bot_engine.build_user_media_group", Mock(return_value=["media1", "media2"])) as mock_build_group, \
-                 patch("bot_engine.execute_with_network_retry", AsyncMock(return_value=fake_sent)):
+            with patch("sync_worker.realtime.bot_media.os.path.getsize", return_value=10), \
+                 patch("sync_worker.realtime.bot_media.build_user_media_group", Mock(return_value=["media1", "media2"])) as mock_build_group, \
+                 patch("sync_worker.realtime.bot_media.execute_with_network_retry", AsyncMock(return_value=fake_sent)):
                 result = await bot_engine._send_realtime_media_group_via_user(
                     -100999,
                     downloaded_files,
@@ -866,7 +872,7 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
                 spoiler_flags=[True, False],
             )
         finally:
-            bot_engine.pyro_user_app = original_user
+            tg_state.pyro_user_app = original_user
 
     def test_public_channel_peer_accepts_username_and_numeric_id(self):
         self.assertEqual(bot_engine._public_channel_peer("@source"), "@source")
@@ -977,20 +983,20 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
             (),
             {"chat": type("Chat", (), {"id": -1001})(), "message_id": 10, "text": "new", "caption": None, "html_text": "new"},
         )()
-        original_bot = bot_engine.aiogram_bot
-        bot_engine.aiogram_bot = fake_bot
+        original_bot = tg_state.aiogram_bot
+        tg_state.aiogram_bot = fake_bot
         try:
-            with patch("bot_engine.db.get_all_target_msg_mappings", AsyncMock(return_value=[(-1002, 20, "channel")])), \
-                 patch("bot_engine.db.apply_message_filters", AsyncMock(return_value=(False, "new"))), \
-                 patch("bot_engine.build_link_rewrite_context", AsyncMock(return_value={})), \
-                 patch("bot_engine.rewrite_message_links", AsyncMock(return_value=("new", 0))), \
-                 patch("bot_engine.db.add_msg_log", AsyncMock()) as mock_log:
+            with patch("sync_worker.realtime.bot_events.db.get_all_target_msg_mappings", AsyncMock(return_value=[(-1002, 20, "channel")])), \
+                 patch("sync_worker.realtime.bot_events.db.apply_message_filters", AsyncMock(return_value=(False, "new"))), \
+                 patch("sync_worker.realtime.bot_events.build_link_rewrite_context", AsyncMock(return_value={})), \
+                 patch("sync_worker.realtime.bot_events.rewrite_message_links", AsyncMock(return_value=("new", 0))), \
+                 patch("sync_worker.realtime.bot_events.db.add_msg_log", AsyncMock()) as mock_log:
                 await bot_engine.handle_edited_post(message)
 
             mock_log.assert_awaited()
             self.assertIn("编辑失败", mock_log.await_args.args[1])
         finally:
-            bot_engine.aiogram_bot = original_bot
+            tg_state.aiogram_bot = original_bot
 
     async def test_realtime_edit_saved_message_uses_current_user_chat(self):
         fake_bot = type("Bot", (), {"edit_message_text": AsyncMock()})()
@@ -1008,38 +1014,38 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
             (),
             {"chat": type("Chat", (), {"id": -1001})(), "message_id": 10, "text": "new", "caption": None, "html_text": "new"},
         )()
-        original_bot = bot_engine.aiogram_bot
-        original_user = bot_engine.pyro_user_app
-        bot_engine.aiogram_bot = fake_bot
-        bot_engine.pyro_user_app = fake_user
+        original_bot = tg_state.aiogram_bot
+        original_user = tg_state.pyro_user_app
+        tg_state.aiogram_bot = fake_bot
+        tg_state.pyro_user_app = fake_user
         try:
-            with patch("bot_engine.db.get_all_target_msg_mappings", AsyncMock(return_value=[(-1, 20, "saved")])), \
-                 patch("bot_engine.db.get_target_msg_id", AsyncMock(return_value=20)), \
-                 patch("bot_engine.db.apply_message_filters", AsyncMock(return_value=(False, "new"))), \
-                 patch("bot_engine.build_link_rewrite_context", AsyncMock(return_value=None)), \
-                 patch("bot_engine.rewrite_message_links", AsyncMock(return_value=("new", 0))), \
-                 patch("bot_engine.db.add_msg_log", AsyncMock()):
+            with patch("sync_worker.realtime.bot_events.db.get_all_target_msg_mappings", AsyncMock(return_value=[(-1, 20, "saved")])), \
+                 patch("sync_worker.realtime.bot_events.db.get_target_msg_id", AsyncMock(return_value=20)), \
+                 patch("sync_worker.realtime.bot_events.db.apply_message_filters", AsyncMock(return_value=(False, "new"))), \
+                 patch("sync_worker.realtime.bot_events.build_link_rewrite_context", AsyncMock(return_value=None)), \
+                 patch("sync_worker.realtime.bot_events.rewrite_message_links", AsyncMock(return_value=("new", 0))), \
+                 patch("sync_worker.realtime.bot_events.db.add_msg_log", AsyncMock()):
                 await bot_engine.handle_edited_post(message)
 
             fake_user.edit_message_text.assert_awaited_once_with(
                 chat_id=999,
                 message_id=20,
                 text="new",
-                parse_mode=bot_engine.ParseMode.HTML,
+                parse_mode=tg_bot_events.ParseMode.HTML,
             )
             fake_bot.edit_message_text.assert_not_awaited()
         finally:
-            bot_engine.aiogram_bot = original_bot
-            bot_engine.pyro_user_app = original_user
+            tg_state.aiogram_bot = original_bot
+            tg_state.pyro_user_app = original_user
 
     async def test_switch_user_account_preserves_saved_message_mappings(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / "temp") as temp_dir:
             session_base = Path(temp_dir) / "sync_user_session"
             session_file = session_base.with_suffix(".session")
             session_file.write_text("session", encoding="utf-8")
-            with patch("bot_engine.close_user_client", AsyncMock()), \
-                 patch("bot_engine.pyrogram_user_session_base", return_value=session_base), \
-                 patch("bot_engine.db.delete_message_mappings_for_target", AsyncMock()) as mock_delete:
+            with patch("telegram_runtime.user_auth.close_user_client", AsyncMock()), \
+                 patch("telegram_runtime.user_auth.pyrogram_user_session_base", return_value=session_base), \
+                 patch("telegram_runtime.user_auth.db.delete_message_mappings_for_target", AsyncMock()) as mock_delete:
                 result = await bot_engine.switch_user_account()
 
             self.assertFalse(session_file.exists())
@@ -1048,9 +1054,9 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
         mock_delete.assert_not_awaited()
 
     async def test_switch_user_account_is_rejected_while_sync_is_running(self):
-        with patch("bot_engine.sync_state", {"is_syncing": True}), \
-             patch("bot_engine.close_user_client", AsyncMock()) as mock_close, \
-             patch("bot_engine.db.delete_message_mappings_for_target", AsyncMock()) as mock_delete:
+        with patch("telegram_runtime.user_auth.sync_state", {"is_syncing": True}), \
+             patch("telegram_runtime.user_auth.close_user_client", AsyncMock()) as mock_close, \
+             patch("telegram_runtime.user_auth.db.delete_message_mappings_for_target", AsyncMock()) as mock_delete:
             with self.assertRaisesRegex(ValueError, "先中断当前同步任务"):
                 await bot_engine.switch_user_account()
 
@@ -1080,22 +1086,22 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
             (),
             {"chat": type("Chat", (), {"id": -1001})(), "message_id": 10, "text": "new", "caption": None, "html_text": "new"},
         )()
-        original_bot = bot_engine.aiogram_bot
-        original_user = bot_engine.pyro_user_app
-        bot_engine.aiogram_bot = fake_bot
-        bot_engine.pyro_user_app = fake_user
+        original_bot = tg_state.aiogram_bot
+        original_user = tg_state.pyro_user_app
+        tg_state.aiogram_bot = fake_bot
+        tg_state.pyro_user_app = fake_user
         try:
             with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / "temp") as temp_dir, \
-                 patch("bot_engine.sync_state", {"is_syncing": False}), \
-                 patch("bot_engine.db.get_all_target_msg_mappings", AsyncMock(return_value=[(-1, 20, "saved")])), \
-                 patch("bot_engine.db.get_target_msg_id", AsyncMock(return_value=20)), \
-                 patch("bot_engine.db.apply_message_filters", AsyncMock(return_value=(False, "new"))), \
-                 patch("bot_engine.build_link_rewrite_context", AsyncMock(return_value=None)), \
-                 patch("bot_engine.rewrite_message_links", AsyncMock(return_value=("new", 0))), \
-                 patch("bot_engine.db.add_msg_log", AsyncMock()), \
-                 patch("bot_engine.close_user_client", AsyncMock()) as mock_close, \
-                 patch("bot_engine.pyrogram_user_session_base", return_value=Path(temp_dir) / "sync_user_session"), \
-                 patch("bot_engine.db.delete_message_mappings_for_target", AsyncMock()) as mock_delete:
+                 patch("telegram_runtime.user_auth.sync_state", {"is_syncing": False}), \
+                 patch("sync_worker.realtime.bot_events.db.get_all_target_msg_mappings", AsyncMock(return_value=[(-1, 20, "saved")])), \
+                 patch("sync_worker.realtime.bot_events.db.get_target_msg_id", AsyncMock(return_value=20)), \
+                 patch("sync_worker.realtime.bot_events.db.apply_message_filters", AsyncMock(return_value=(False, "new"))), \
+                 patch("sync_worker.realtime.bot_events.build_link_rewrite_context", AsyncMock(return_value=None)), \
+                 patch("sync_worker.realtime.bot_events.rewrite_message_links", AsyncMock(return_value=("new", 0))), \
+                 patch("sync_worker.realtime.bot_events.db.add_msg_log", AsyncMock()), \
+                 patch("telegram_runtime.user_auth.close_user_client", AsyncMock()) as mock_close, \
+                 patch("telegram_runtime.user_auth.pyrogram_user_session_base", return_value=Path(temp_dir) / "sync_user_session"), \
+                 patch("sync_worker.realtime.bot_events.db.delete_message_mappings_for_target", AsyncMock()) as mock_delete:
                 edit_task = asyncio.create_task(bot_engine.handle_edited_post(message))
                 await asyncio.wait_for(edit_started.wait(), timeout=1)
 
@@ -1112,7 +1118,7 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
             mock_delete.assert_not_awaited()
         finally:
             allow_edit_to_finish.set()
-            bot_engine.aiogram_bot = original_bot
-            bot_engine.pyro_user_app = original_user
+            tg_state.aiogram_bot = original_bot
+            tg_state.pyro_user_app = original_user
 
 

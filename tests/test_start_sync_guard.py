@@ -5,23 +5,24 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi import BackgroundTasks
-import main
+from web import runtime
+from web.routes import sync as api_sync
 
 
 class StartSyncGuardTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        self.stack.enter_context(patch.dict(main.sync_state, {"is_syncing": False, "stop_requested": False, "starting": False}))
+        self.stack.enter_context(patch.dict(api_sync.sync_state, {"is_syncing": False, "stop_requested": False, "starting": False}))
         engine = SimpleNamespace(aiogram_bot=object(), pyro_user_app=SimpleNamespace(is_initialized=True))
-        self.stack.enter_context(patch.object(main, "_get_loaded_or_patched_bot_engine", return_value=engine))
-        self.stack.enter_context(patch.object(main.db, "add_sys_log", AsyncMock()))
-        self.resolve = self.stack.enter_context(patch.object(main, "resolve_chat_id", AsyncMock(side_effect=lambda bot, ref: ref)))
+        self.stack.enter_context(patch.object(runtime, "_get_loaded_or_patched_bot_engine", return_value=engine))
+        self.stack.enter_context(patch.object(api_sync.db, "add_sys_log", AsyncMock()))
+        self.resolve = self.stack.enter_context(patch.object(api_sync, "resolve_chat_id", AsyncMock(side_effect=lambda bot, ref: ref)))
         self.worker = AsyncMock()
-        self.stack.enter_context(patch.object(main, "_ensure_process_master_sync_loaded", AsyncMock(return_value=self.worker)))
+        self.stack.enter_context(patch.object(runtime, "_ensure_process_master_sync_loaded", AsyncMock(return_value=self.worker)))
 
     async def start(self, background):
-        return await main.start_sync(background, mode="api", sender="user", source_id="source", target_id="target",
+        return await api_sync.start_sync(background, mode="api", sender="user", source_id="source", target_id="target",
                                      delay=.5, start_id=1, end_id=2, json_path="", json_source_username="",
                                      json_media_group_window_seconds=3, force_send="0", hash_perturb="0",
                                      clone_fallback_to_user="1", target_type="channel")
@@ -44,16 +45,16 @@ class StartSyncGuardTests(unittest.IsolatedAsyncioTestCase):
         results = await asyncio.wait_for(asyncio.gather(first, second), 2)
         self.assertEqual(sorted(r["status"] for r in results), ["error", "success"])
         self.assertEqual(sum(len(b.tasks) for b in backgrounds), 1)
-        self.assertTrue(main.sync_state["is_syncing"])
+        self.assertTrue(api_sync.sync_state["is_syncing"])
         for background in backgrounds:
             await background()
         self.worker.assert_awaited_once()
-        self.assertFalse(main.sync_state["is_syncing"])
+        self.assertFalse(api_sync.sync_state["is_syncing"])
 
     async def test_failed_validation_releases_reservation(self):
         self.resolve.side_effect = ValueError("bad channel")
         self.assertEqual((await self.start(BackgroundTasks()))["status"], "error")
-        self.assertFalse(main.sync_state["is_syncing"])
+        self.assertFalse(api_sync.sync_state["is_syncing"])
         self.resolve.side_effect = lambda bot, ref: ref
         self.assertEqual((await self.start(BackgroundTasks()))["status"], "success")
 
@@ -70,17 +71,17 @@ class StartSyncGuardTests(unittest.IsolatedAsyncioTestCase):
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
-        self.assertFalse(main.sync_state["is_syncing"])
-        self.assertFalse(main.sync_state.get("starting"))
+        self.assertFalse(api_sync.sync_state["is_syncing"])
+        self.assertFalse(api_sync.sync_state.get("starting"))
 
     async def test_stop_before_background_starts_does_not_send(self):
         background = BackgroundTasks()
         await self.start(background)
-        self.assertEqual((await main.stop_sync())["status"], "success")
+        self.assertEqual((await api_sync.stop_sync())["status"], "success")
         await background()
         self.worker.assert_not_awaited()
-        self.assertFalse(main.sync_state["is_syncing"])
-        self.assertEqual(main.sync_state["result"]["status"], "stopped")
+        self.assertFalse(api_sync.sync_state["is_syncing"])
+        self.assertEqual(api_sync.sync_state["result"]["status"], "stopped")
 
     async def test_same_resolved_channel_does_not_queue_task(self):
         self.resolve.side_effect = None
@@ -90,7 +91,7 @@ class StartSyncGuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['status'], 'error')
         self.assertIn('不能相同', result['message'])
         self.assertEqual(background.tasks, [])
-        self.assertFalse(main.sync_state['is_syncing'])
+        self.assertFalse(api_sync.sync_state['is_syncing'])
 
     async def test_unexpected_worker_failure_releases_reservation(self):
         self.worker.side_effect = RuntimeError("worker failed")
@@ -98,4 +99,4 @@ class StartSyncGuardTests(unittest.IsolatedAsyncioTestCase):
         await self.start(background)
         with self.assertRaisesRegex(RuntimeError, "worker failed"):
             await background()
-        self.assertFalse(main.sync_state["is_syncing"])
+        self.assertFalse(api_sync.sync_state["is_syncing"])

@@ -16,8 +16,8 @@ const context = {
   location: {pathname: '/', search: '?source=local'},
   document: {getElementById(id) {requestedPanels.push(id); return panels.get(id);}},
 };
-vm.runInNewContext(fs.readFileSync('static/app-methods.js', 'utf8'), context);
-vm.runInNewContext(fs.readFileSync('static/app.js', 'utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app-methods.js'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'), context);
 function state(layout = 'single') {
   const value = {...app.data(), ...app.methods, $nextTick(fn) {fn();}};
   value.configForm.app.page_layout = layout;

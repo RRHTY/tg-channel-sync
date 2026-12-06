@@ -3,7 +3,7 @@ from __future__ import annotations
 from pyrogram.enums import ParseMode
 from pyrogram.types import InputMediaAudio, InputMediaDocument, InputMediaPhoto, InputMediaVideo
 
-import bot_engine
+from telegram_runtime import state as telegram_state
 import database as db
 from services.sync_services import build_link_rewrite_context, rewrite_message_links
 
@@ -20,7 +20,7 @@ PYRO_MEDIA_CLS = {
 
 async def rewrite_media_group_captions(source_id, target_id, group, source_username_override=None, include_external_source_header: bool = False):
     link_context = await build_link_rewrite_context(
-        bot_engine.aiogram_bot,
+        telegram_state.aiogram_bot,
         source_id,
         target_id,
         source_username_override=source_username_override,

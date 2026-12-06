@@ -60,7 +60,7 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stats["over_bot_limit"], 2)
 
     async def test_send_json_single_via_user_raises_fatal_when_user_not_logged_in(self):
-        with patch("sync_worker.json_import.process.bot_engine.pyro_user_app") as mock_app:
+        with patch("telegram_runtime.state.pyro_user_app") as mock_app:
             mock_app.is_initialized = False
             with self.assertRaises(json_sync.JsonSyncFatalError):
                 await json_sync._send_json_single_via_user(
@@ -74,7 +74,7 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
                 )
 
     async def test_send_json_single_via_user_omits_none_caption(self):
-        with patch("sync_worker.json_import.process.bot_engine.pyro_user_app") as mock_app:
+        with patch("telegram_runtime.state.pyro_user_app") as mock_app:
             mock_app.is_initialized = True
             mock_app.send_photo = AsyncMock(return_value=type("Sent", (), {"id": 1001})())
             with patch("sync_worker.json_import.process.os.path.getsize", return_value=3):
@@ -93,7 +93,7 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("parse_mode", kwargs)
 
     async def test_send_json_single_via_user_passes_empty_emoji_for_sticker(self):
-        with patch("sync_worker.json_import.process.bot_engine.pyro_user_app") as mock_app:
+        with patch("telegram_runtime.state.pyro_user_app") as mock_app:
             mock_app.is_initialized = True
             mock_app.send_sticker = AsyncMock(return_value=type("Sent", (), {"id": 1002})())
             with patch("sync_worker.json_import.process.os.path.getsize", return_value=3):
@@ -381,7 +381,7 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
                  patch("sync_worker.json_import.process.rewrite_message_links", AsyncMock(side_effect=lambda text, *_: (text, 0))), \
                  patch("sync_worker.json_import.process.record_success", AsyncMock()), \
                  patch("sync_worker.json_import.process.db.add_msg_log", AsyncMock()), \
-                 patch("sync_worker.json_import.process.bot_engine.aiogram_bot") as mock_bot:
+                 patch("telegram_runtime.state.aiogram_bot") as mock_bot:
                 mock_bot.send_media_group = mock_send
 
                 await json_sync.send_json_media_group(group, -100456, temp_dir, 0, False, {}, "bot", True)
@@ -421,7 +421,7 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
                  patch("sync_worker.json_import.process.rewrite_message_links", AsyncMock(side_effect=lambda text, *_: (text, 0))), \
                  patch("sync_worker.json_import.process.record_success", AsyncMock()), \
                  patch("sync_worker.json_import.process.db.add_msg_log", AsyncMock()), \
-                 patch("sync_worker.json_import.process.bot_engine.aiogram_bot") as mock_bot:
+                 patch("telegram_runtime.state.aiogram_bot") as mock_bot:
                 mock_bot.send_media_group = mock_send
 
                 await json_sync.send_json_media_group(group, -100456, temp_dir, 0, False, {}, "bot", True)
@@ -460,7 +460,7 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
                  patch("sync_worker.json_import.process.rewrite_message_links", AsyncMock(side_effect=lambda text, *_: (text, 0))), \
                  patch("sync_worker.json_import.process.record_success", AsyncMock()), \
                  patch("sync_worker.json_import.process.db.add_msg_log", AsyncMock()), \
-                 patch("sync_worker.json_import.process.bot_engine.aiogram_bot") as mock_bot:
+                 patch("telegram_runtime.state.aiogram_bot") as mock_bot:
                 mock_bot.send_media_group = mock_send
 
                 await json_sync.send_json_media_group(group, -100456, temp_dir, 0, False, {}, "bot", True)
@@ -515,7 +515,7 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
                  patch("sync_worker.json_import.process.rewrite_message_links", AsyncMock(side_effect=lambda text, *_: (text, 0))), \
                  patch("sync_worker.json_import.process.record_success", AsyncMock()), \
                  patch("sync_worker.json_import.process.db.add_msg_log", AsyncMock()), \
-                 patch("sync_worker.json_import.process.bot_engine.aiogram_bot") as mock_bot:
+                 patch("telegram_runtime.state.aiogram_bot") as mock_bot:
                 mock_bot.send_media_group = mock_send
 
                 await json_sync.send_json_media_group(
@@ -568,7 +568,7 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
                  patch("sync_worker.json_import.process.rewrite_message_links", AsyncMock(side_effect=lambda text, *_: (text, 0))), \
                  patch("sync_worker.json_import.process.record_success", AsyncMock()) as mock_record_success, \
                  patch("sync_worker.json_import.process.db.add_msg_log", AsyncMock()) as mock_add_msg_log, \
-                 patch("sync_worker.json_import.process.bot_engine.pyro_user_app") as mock_app, \
+                 patch("telegram_runtime.state.pyro_user_app") as mock_app, \
                  patch("sync_worker.json_import.process._select_json_upload_target", AsyncMock(return_value={"sender": "user", "client": object(), "label": "辅助账号"})):
                 mock_app.is_initialized = True
                 mock_app.send_media_group = mock_send
@@ -643,7 +643,7 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
                  patch("sync_worker.json_import.process.db.apply_message_filters", AsyncMock(return_value=(False, "caption"))), \
                  patch("sync_worker.json_import.process.update_state_and_check_skip", AsyncMock(return_value=False)), \
                  patch("sync_worker.json_import.process.record_success", AsyncMock()), \
-                 patch("sync_worker.json_import.process.bot_engine.aiogram_bot") as mock_bot:
+                 patch("telegram_runtime.state.aiogram_bot") as mock_bot:
                 mock_bot.send_photo = AsyncMock(return_value=FakeSentMessage(1001))
 
                 await json_sync.process_json_sync("bot", "@target", str(json_path), 0.5, False)
@@ -677,7 +677,7 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
                  patch("sync_worker.json_import.process.db.apply_message_filters", AsyncMock(return_value=(True, "blocked content"))), \
                  patch("sync_worker.json_import.process.update_state_and_check_skip", AsyncMock(return_value=False)), \
                  patch("sync_worker.json_import.process.record_success", AsyncMock()), \
-                 patch("sync_worker.json_import.process.bot_engine.aiogram_bot") as mock_bot:
+                 patch("telegram_runtime.state.aiogram_bot") as mock_bot:
                 mock_bot.send_message = AsyncMock(return_value=FakeSentMessage(1002))
 
                 await json_sync.process_json_sync("bot", "@target", str(json_path), 0.5, False)
@@ -744,7 +744,7 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
                  patch("sync_worker.json_import.process.update_state_and_check_skip", AsyncMock(return_value=False)), \
                  patch("sync_worker.json_import.process.record_success", AsyncMock()), \
                  patch("sync_worker.json_import.process.bot_engine.note_upload_success", AsyncMock()), \
-                 patch("sync_worker.json_import.process.bot_engine.aiogram_bot") as mock_bot:
+                 patch("telegram_runtime.state.aiogram_bot") as mock_bot:
                 mock_bot.send_photo = AsyncMock(return_value=FakeSentMessage(1005))
 
                 await json_sync.process_json_sync("bot", "@target", str(json_path), 0.5, False)
@@ -778,8 +778,8 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
                  patch("sync_worker.json_import.process.db.apply_message_filters", AsyncMock(return_value=(False, "hello"))), \
                  patch("sync_worker.json_import.process.update_state_and_check_skip", AsyncMock(return_value=False)), \
                  patch("sync_worker.json_import.process.record_success", AsyncMock()), \
-                 patch("sync_worker.json_import.process.bot_engine.pyro_user_app", fake_user), \
-                     patch("sync_worker.json_import.process.bot_engine.aiogram_bot"):
+                 patch("telegram_runtime.state.pyro_user_app", fake_user), \
+                     patch("telegram_runtime.state.aiogram_bot"):
                 await json_sync.process_json_sync("user", "@target", str(json_path), 0.5, False)
 
             fake_user.send_message.assert_awaited_once()
@@ -814,8 +814,8 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
                  patch("sync_worker.json_import.process.db.apply_message_filters", AsyncMock(side_effect=lambda text, *_: (False, text))), \
                  patch("sync_worker.json_import.process.update_state_and_check_skip", AsyncMock(return_value=False)), \
                  patch("sync_worker.json_import.process.record_success", AsyncMock()) as mock_record_success, \
-                 patch("sync_worker.json_import.process.bot_engine.pyro_user_app", fake_user), \
-                     patch("sync_worker.json_import.process.bot_engine.aiogram_bot"):
+                 patch("telegram_runtime.state.pyro_user_app", fake_user), \
+                     patch("telegram_runtime.state.aiogram_bot"):
                 await json_sync.process_json_sync("user", "@target", str(json_path), 0, False)
 
             self.assertEqual(fake_user.send_message.await_count, 2)
@@ -855,8 +855,8 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
                  patch("sync_worker.json_import.process.db.add_msg_log", AsyncMock()), \
                  patch("sync_worker.json_import.process.db.apply_message_filters", AsyncMock(return_value=(False, "hello"))), \
                  patch("sync_worker.json_import.process.record_success", AsyncMock()) as mock_record_success, \
-                 patch("sync_worker.json_import.process.bot_engine.pyro_user_app", fake_user), \
-                 patch("sync_worker.json_import.process.bot_engine.aiogram_bot"):
+                 patch("telegram_runtime.state.pyro_user_app", fake_user), \
+                 patch("telegram_runtime.state.aiogram_bot"):
                 await json_sync.process_json_sync("user", "@target", str(json_path), 0, False)
 
             mock_record_success.assert_awaited_once_with(ANY, -100456, 10, 1010, force_send=False, owner_user_id=0)
@@ -896,7 +896,7 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
                  patch("sync_worker.json_import.process.db.apply_message_filters", AsyncMock(side_effect=lambda text, *_: (False, text))), \
                  patch("sync_worker.json_import.process.update_state_and_check_skip", AsyncMock(return_value=False)), \
                  patch("sync_worker.json_import.process.record_success", AsyncMock()), \
-                 patch("sync_worker.json_import.process.bot_engine.aiogram_bot") as mock_bot:
+                 patch("telegram_runtime.state.aiogram_bot") as mock_bot:
                 mock_bot.send_message = AsyncMock(return_value=FakeSentMessage(1004))
 
                 await json_sync.process_json_sync("bot", "@target", str(json_path), 0.5, False)

@@ -1,3 +1,4 @@
+import telegram_runtime.state as tg_state
 import unittest
 from contextlib import ExitStack
 from types import SimpleNamespace
@@ -5,7 +6,6 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from pyrogram import raw
 
-import bot_engine
 from sync_worker.clone import process as history
 
 
@@ -70,8 +70,8 @@ class HistoryMediaResumeTests(unittest.IsolatedAsyncioTestCase):
         app.send_media_group.side_effect = send_explicit
         with ExitStack() as stack:
             stack.enter_context(patch.dict(history.sync_state, {"is_syncing": False, "stop_requested": False}))
-            stack.enter_context(patch.object(bot_engine, "pyro_user_app", app))
-            stack.enter_context(patch.object(bot_engine, "aiogram_bot", object()))
+            stack.enter_context(patch.object(tg_state, "pyro_user_app", app))
+            stack.enter_context(patch.object(tg_state, "aiogram_bot", object()))
             stack.enter_context(patch.object(history.db, "get_all_settings", AsyncMock(return_value=settings or {})))
             stack.enter_context(patch.object(history.db, "add_log", AsyncMock()))
             stack.enter_context(patch.object(history.db, "add_msg_log", AsyncMock()))

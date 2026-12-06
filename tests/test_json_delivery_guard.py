@@ -1,3 +1,6 @@
+from storage import connection as db_connection
+from storage import schema as db_schema
+from storage import state as db_state
 import sqlite3
 import tempfile
 import unittest
@@ -20,14 +23,14 @@ class JsonDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
         task_temp = Path(__file__).resolve().parents[1] / "temp"
         task_temp.mkdir(exist_ok=True)
         self.temp_dir = tempfile.TemporaryDirectory(dir=task_temp)
-        self.original_db = database.DB_FILE
-        self.original_dirs = database.ensure_runtime_dirs
-        self.session_patch = patch.object(database, "pyrogram_user_session_base", return_value=Path(self.temp_dir.name) / "fake-session", create=True)
+        self.original_db = db_state.DB_FILE
+        self.original_dirs = db_connection.ensure_runtime_dirs
+        self.session_patch = patch.object(db_schema, "pyrogram_user_session_base", return_value=Path(self.temp_dir.name) / "fake-session", create=True)
         self.session_patch.start()
         database.clear_saved_message_account()
         await database.close_db()
-        database.DB_FILE = str(Path(self.temp_dir.name) / "data.db")
-        database.ensure_runtime_dirs = lambda: None
+        db_state.DB_FILE = str(Path(self.temp_dir.name) / "data.db")
+        db_connection.ensure_runtime_dirs = lambda: None
         await database.init_db()
         self.stack = ExitStack()
         self.stack.enter_context(patch.dict(importer.sync_state, {"current": 0, "skipped": 0, "unmapped": 0,
@@ -48,8 +51,8 @@ class JsonDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.stack.close()
         await database.close_db()
-        database.DB_FILE = self.original_db
-        database.ensure_runtime_dirs = self.original_dirs
+        db_state.DB_FILE = self.original_db
+        db_connection.ensure_runtime_dirs = self.original_dirs
         database.clear_saved_message_account()
         self.session_patch.stop()
         self.temp_dir.cleanup()

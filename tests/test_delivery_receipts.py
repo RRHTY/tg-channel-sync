@@ -1,3 +1,6 @@
+from storage import connection as db_connection
+from storage import schema as db_schema
+from storage import state as db_state
 import asyncio
 import sqlite3
 import tempfile
@@ -16,20 +19,20 @@ class DeliveryReceiptTests(unittest.IsolatedAsyncioTestCase):
         task_temp.mkdir(exist_ok=True)
         self.temp_dir = tempfile.TemporaryDirectory(dir=task_temp)
         self.db_path = Path(self.temp_dir.name) / "receipts.db"
-        self.original_db_file = database.DB_FILE
-        self.original_ensure_dirs = database.ensure_runtime_dirs
-        self.session_patch = patch.object(database, "pyrogram_user_session_base", return_value=Path(self.temp_dir.name) / "fake-session", create=True)
+        self.original_db_file = db_state.DB_FILE
+        self.original_ensure_dirs = db_connection.ensure_runtime_dirs
+        self.session_patch = patch.object(db_schema, "pyrogram_user_session_base", return_value=Path(self.temp_dir.name) / "fake-session", create=True)
         self.session_patch.start()
         database.clear_saved_message_account()
         await database.close_db()
-        database.DB_FILE = str(self.db_path)
-        database.ensure_runtime_dirs = lambda: self.db_path.parent.mkdir(exist_ok=True)
+        db_state.DB_FILE = str(self.db_path)
+        db_connection.ensure_runtime_dirs = lambda: self.db_path.parent.mkdir(exist_ok=True)
         await database.init_db()
 
     async def asyncTearDown(self):
         await database.close_db()
-        database.DB_FILE = self.original_db_file
-        database.ensure_runtime_dirs = self.original_ensure_dirs
+        db_state.DB_FILE = self.original_db_file
+        db_connection.ensure_runtime_dirs = self.original_ensure_dirs
         database.clear_saved_message_account()
         self.session_patch.stop()
         self.temp_dir.cleanup()

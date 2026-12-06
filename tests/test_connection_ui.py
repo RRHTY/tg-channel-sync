@@ -17,7 +17,7 @@ const context={window:{TgcsApi:{
  getJson:async url=>url==='/api/config'?JSON.parse(JSON.stringify(config)):url.includes('/message')?messageRows:systemRows,
  postJson:async(url,payload)=>{config=payload;return {config:JSON.parse(JSON.stringify(config))};},ensureSuccess:x=>x}},
  EventSource:Source,document:{getElementById:()=>null},setInterval:()=>1,clearInterval(){}};
-vm.runInNewContext(fs.readFileSync('static/app-methods.js','utf8'),context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app-methods.js'),context);
 const state={...context.window.TgcsAppMethods,bootstrapReady:true,syncStatus:{is_syncing:false},sysLogs:[],msgLogs:[],
  $nextTick:fn=>fn(),scrollLogsToBottom(){},applyTheme:theme=>theme,loadSetupStatus:async()=>{},loadUserAuthStatus:async()=>{},handleApiError(error){throw error;}};
 (async()=>{
@@ -51,7 +51,7 @@ const state={...context.window.TgcsAppMethods,bootstrapReady:true,syncStatus:{is
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 let root;
 const context={window:{TgcsUi:{}},Vue:{createApp:x=>{root=x;return {mount(){}};}}};
-vm.runInNewContext(fs.readFileSync('static/app.js','utf8'),context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'),context);
 const computed=root.components.SyncPanel.computed;
 function panel(mode,status,sender='bot',target_type='channel'){
   const state={form:{mode,sender,target_type},userAuth:{status}};
@@ -76,7 +76,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), vm = requ
 class Source { close(){this.closed=true;} }
 let calls=0, complete, watchdog;
 const context = {window:{TgcsApi:{getJson:()=>new Promise(r=>complete=r),ensureSuccess:x=>x}}, EventSource:Source, document:{getElementById:()=>null}, setInterval:fn=>{watchdog=fn;return 1;}, clearInterval(){}};
-vm.runInNewContext(fs.readFileSync('static/app-methods.js','utf8'),context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app-methods.js'),context);
 const m=context.window.TgcsAppMethods;
 const state={...m,logRetention:{system:100,message:100},bootstrapReady:true,connectionState:'connecting',syncStatus:{is_syncing:false},sysLogs:[{id:1}],msgLogs:[],showToast(){},handleApiError(){},$nextTick:fn=>fn(),scrollLogsToBottom(){}};
 (async()=>{

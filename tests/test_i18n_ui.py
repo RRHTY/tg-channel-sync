@@ -10,7 +10,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), vm = requ
 const context = {window: {}, navigator: {languages: ['en-US'], language: 'en-US'}};
 for (const file of ['static/locales/en.js', 'static/i18n.js']) {
   assert.ok(fs.existsSync(file), 'missing language support: ' + file);
-  vm.runInNewContext(fs.readFileSync(file, 'utf8'), context, {filename: file});
+  vm.runInNewContext(require('./tests/frontend_assets.cjs').read(file), context, {filename: file});
 }
 const i18n = context.window.TgcsI18n;
 function make(options = {}) {
@@ -149,7 +149,7 @@ assert.equal(component.$t(component.appInfo.bot.status), '已连接');
 let root;
 context.Vue = {createApp(options) {root = options; return {mount() {}, mixin() {}, use(plugin) {plugin.install(this); return this;}};}};
 vm.runInNewContext(fs.readFileSync('static/ui-components.js', 'utf8'), context);
-vm.runInNewContext(fs.readFileSync('static/app.js', 'utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'), context);
 const select = context.window.TgcsUi.LanguageSelect;
 assert.ok(select, 'a shared language selector keeps both entry points consistent');
 assert.match(select.template, /<select\b/);
@@ -173,7 +173,7 @@ assert.equal(tone('未配置'), 'status-tone-negative');
 let root;
 context.Vue = {createApp(options) {root = options; return {mount() {}, mixin() {}, use(plugin) {plugin.install(this); return this;}};}};
 vm.runInNewContext(fs.readFileSync('static/ui-components.js', 'utf8'), context);
-vm.runInNewContext(fs.readFileSync('static/app.js', 'utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'), context);
 const {value} = make();
 const expression = [...root.components.SyncPanel.template.matchAll(/\{\{([\s\S]*?)\}\}/g)]
   .map(match => match[1]).find(text => text.includes('status.current_text'));
@@ -191,7 +191,7 @@ for (const original of ['已连接', '10 条', '配置已保存', '自动同步'
 let root;
 context.Vue = {createApp(options) {root = options; return {mount() {}, mixin() {}, use(plugin) {plugin.install(this); return this;}};}};
 vm.runInNewContext(fs.readFileSync('static/ui-components.js', 'utf8'), context);
-vm.runInNewContext(fs.readFileSync('static/app.js', 'utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'), context);
 const menu = context.window.TgcsUi.LanguageMenu;
 assert.ok(menu, 'the header language switch must be available on every view');
 assert.equal(root.components.LanguageMenu, menu);
@@ -217,7 +217,7 @@ assert.ok(header.includes('https://github.com/RRHTY/tg-channel-sync'));
 let root;
 context.Vue = {createApp(options) {root = options; return {mount() {}, mixin() {}, use(plugin) {plugin.install(this); return this;}};}};
 vm.runInNewContext(fs.readFileSync('static/ui-components.js', 'utf8'), context);
-vm.runInNewContext(fs.readFileSync('static/app.js', 'utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'), context);
 const components = {...context.window.TgcsUi, ...root.components};
 const visited = new Set(), missing = [];
 function check(name, component) {
@@ -249,7 +249,7 @@ assert.deepEqual(missing, [], 'untranslated visible component text');
         self.run_node(r'''
 const messages = context.window.TgcsLocales.en, missing = [];
 for (const file of ['static/index.html', 'static/app.js', 'static/ui-components.js', 'static/app-methods.js']) {
-  const source = fs.readFileSync(file, 'utf8');
+  const source = require('./tests/frontend_assets.cjs').read(file);
   const keys = /\$(?:t|tm)\(\s*(['"])((?:\\.|(?!\1).)*?)\1/g;
   for (const match of source.matchAll(keys)) {
     const key = vm.runInNewContext(match[1] + match[2] + match[1]);
@@ -260,7 +260,7 @@ assert.deepEqual([...new Set(missing)], [], 'frontend translations missing from 
 let root;
 context.Vue = {createApp(options) {root = options; return {mount() {}, mixin() {}, use(plugin) {plugin.install(this); return this;}};}};
 vm.runInNewContext(fs.readFileSync('static/ui-components.js', 'utf8'), context);
-vm.runInNewContext(fs.readFileSync('static/app.js', 'utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'), context);
 const components = {...context.window.TgcsUi, ...root.components};
 const visited = new Set();
 function checkProps(name, component) {

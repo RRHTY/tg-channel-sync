@@ -17,7 +17,7 @@ const context = {window: {TgcsApi: {
   postForm: () => { calls++; return new Promise(resolve => { complete = resolve; }); },
   ensureSuccess: value => { if (value.status === 'error') throw Error('failed'); return value; }
 }}};
-vm.runInNewContext(fs.readFileSync('static/app-methods.js', 'utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app-methods.js'), context);
 const start = context.window.TgcsAppMethods.startSync;
 const state = {connectionState: 'connected', syncStarting: false, syncStatus: {is_syncing: false}, rememberSyncParams() {}, showToast() {}, handleApiError() {}};
 (async () => {

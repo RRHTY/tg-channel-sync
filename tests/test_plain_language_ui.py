@@ -1,3 +1,4 @@
+from frontend_assets import read_frontend_script
 import unittest
 from pathlib import Path
 
@@ -6,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class PlainLanguageUiTests(unittest.TestCase):
     def test_sync_modes_describe_the_actual_difference(self):
-        app = (ROOT / 'static/app.js').read_text(encoding='utf-8')
+        app = read_frontend_script('app.js')
         self.assertIn('API复制', app)
         self.assertIn('下载重传', app)
         self.assertNotIn('直接复制', app)
@@ -15,7 +16,7 @@ class PlainLanguageUiTests(unittest.TestCase):
         self.assertIn('可修改图片和视频的哈希', app)
 
     def test_labels_do_not_need_redundant_explanations(self):
-        app = (ROOT / 'static/app.js').read_text(encoding='utf-8')
+        app = read_frontend_script('app.js')
         shared = (ROOT / 'static/ui-components.js').read_text(encoding='utf-8')
         for wording in ('使用当前辅助账号', '发送身份', '按需调整', '运行策略', '保留策略', '多数需重启'):
             self.assertNotIn(wording, app + shared)
@@ -25,7 +26,7 @@ class PlainLanguageUiTests(unittest.TestCase):
         self.assertNotIn('class="panel-kicker"', app + shared)
 
     def test_settings_use_named_fields_instead_of_environment_variables(self):
-        app = (ROOT / 'static/app.js').read_text(encoding='utf-8')
+        app = read_frontend_script('app.js')
         for label in ('代理地址', '代理端口', '机器人 Token', '上传量上限（GB）'):
             self.assertIn(label, app)
         for label in ('label="HOST"', 'label="PORT"', 'label="USERNAME"', 'label="PASSWORD"'):

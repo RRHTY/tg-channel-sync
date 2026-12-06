@@ -1,3 +1,7 @@
+from storage import connection as db_connection
+from storage import logs as db_logs
+from storage import schema as db_schema
+from storage import state as db_state
 import sqlite3
 import tempfile
 import unittest
@@ -26,23 +30,23 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp_dir = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / "temp")
         self.db_path = Path(self.temp_dir.name) / "data.db"
-        self.original_db_file = database.DB_FILE
-        self.original_ensure_dirs = database.ensure_runtime_dirs
-        self.original_get_config = database.get_config
-        self.original_session_base = database.pyrogram_user_session_base
-        database.DB_FILE = str(self.db_path)
-        database.ensure_runtime_dirs = lambda: self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        database.get_config = lambda: {"sync": {"system_log_retention_limit": 1000, "message_log_retention_limit": 5000}}
-        database.pyrogram_user_session_base = lambda: self.db_path.parent / "fake_user_session"
+        self.original_db_file = db_state.DB_FILE
+        self.original_ensure_dirs = db_connection.ensure_runtime_dirs
+        self.original_get_config = db_logs.get_config
+        self.original_session_base = db_schema.pyrogram_user_session_base
+        db_state.DB_FILE = str(self.db_path)
+        db_connection.ensure_runtime_dirs = lambda: self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        db_logs.get_config = lambda: {"sync": {"system_log_retention_limit": 1000, "message_log_retention_limit": 5000}}
+        db_schema.pyrogram_user_session_base = lambda: self.db_path.parent / "fake_user_session"
         database.clear_saved_message_account()
         await database.close_db()
 
     async def asyncTearDown(self):
         await database.close_db()
-        database.DB_FILE = self.original_db_file
-        database.ensure_runtime_dirs = self.original_ensure_dirs
-        database.get_config = self.original_get_config
-        database.pyrogram_user_session_base = self.original_session_base
+        db_state.DB_FILE = self.original_db_file
+        db_connection.ensure_runtime_dirs = self.original_ensure_dirs
+        db_logs.get_config = self.original_get_config
+        db_schema.pyrogram_user_session_base = self.original_session_base
         database.clear_saved_message_account()
         self.temp_dir.cleanup()
 
@@ -106,7 +110,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_system_log_retention_uses_configured_limit(self):
         await database.init_db()
-        database.get_config = lambda: {"sync": {"system_log_retention_limit": 120, "message_log_retention_limit": 5000}}
+        db_logs.get_config = lambda: {"sync": {"system_log_retention_limit": 120, "message_log_retention_limit": 5000}}
         for index in range(125):
             await database.add_sys_log("INFO", f"log-{index}")
 
@@ -117,7 +121,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_message_log_retention_uses_independent_configured_limit(self):
         await database.init_db()
-        database.get_config = lambda: {"sync": {"system_log_retention_limit": 1000, "message_log_retention_limit": 150}}
+        db_logs.get_config = lambda: {"sync": {"system_log_retention_limit": 1000, "message_log_retention_limit": 150}}
         for index in range(160):
             await database.add_msg_log("SEND", f"log-{index}")
 

@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock, Mock, patch
 from aiogram import Dispatcher
 
 import main
+from web import runtime
+from web.routes import system as api_system
 
 
 class ServerLifecycleTests(unittest.IsolatedAsyncioTestCase):
@@ -42,9 +44,10 @@ class ServerLifecycleTests(unittest.IsolatedAsyncioTestCase):
             "_initialize_clients_in_background": self.start_background_work,
         }
         for name, value in overrides.items():
-            self.patches.enter_context(patch.object(main, name, value))
-        self.patches.enter_context(patch.object(main.signal, "signal", Mock()))
-        self.patches.enter_context(patch.dict(main.sync_state, {"stop_requested": False}))
+            self.patches.enter_context(patch.object(runtime, name, value))
+        self.patches.enter_context(patch.object(api_system, "db", self.database))
+        self.patches.enter_context(patch.object(runtime.signal, "signal", Mock()))
+        self.patches.enter_context(patch.dict(runtime.sync_state, {"stop_requested": False}))
 
     async def asyncTearDown(self):
         for task in self.tasks:
@@ -53,58 +56,58 @@ class ServerLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*self.tasks, return_exceptions=True)
 
     async def start_background_work(self):
-        main.polling_task = asyncio.create_task(self.polling_stopped.wait())
-        main.public_channel_polling_task = asyncio.create_task(asyncio.Event().wait())
-        self.tasks.extend((main.polling_task, main.public_channel_polling_task, asyncio.current_task()))
+        runtime.polling_task = asyncio.create_task(self.polling_stopped.wait())
+        runtime.public_channel_polling_task = asyncio.create_task(asyncio.Event().wait())
+        self.tasks.extend((runtime.polling_task, runtime.public_channel_polling_task, asyncio.current_task()))
         self.startup_started.set()
         await asyncio.Event().wait()
 
     async def assert_request_releases_resources(self, request):
-        async with main.lifespan(main.app):
+        async with runtime.lifespan(main.app):
             await self.startup_started.wait()
             await request()
             # The endpoint schedules the request so the response can be returned first.
             await asyncio.sleep(0)
-            self.assertTrue(main.SERVER.should_exit)
+            self.assertTrue(runtime.SERVER.should_exit)
         self.engine.dp.stop_polling.assert_awaited_once()
         self.engine.close_user_client.assert_awaited_once()
         self.engine.close_bot_client.assert_awaited_once()
         self.database.close_db.assert_awaited_once()
         self.assertTrue(all(task.done() for task in self.tasks))
-        self.assertIsNone(main.startup_task)
-        self.assertIsNone(main.polling_task)
-        self.assertIsNone(main.public_channel_polling_task)
+        self.assertIsNone(runtime.startup_task)
+        self.assertIsNone(runtime.polling_task)
+        self.assertIsNone(runtime.public_channel_polling_task)
 
     async def test_restart_releases_clients_and_background_tasks(self):
-        await self.assert_request_releases_resources(main.restart_server)
-        self.assertTrue(main.RESTART_REQUESTED)
-        self.assertFalse(main.STOP_REQUESTED)
+        await self.assert_request_releases_resources(api_system.restart_server)
+        self.assertTrue(runtime.RESTART_REQUESTED)
+        self.assertFalse(runtime.STOP_REQUESTED)
 
     async def test_stop_releases_clients_and_background_tasks(self):
-        await self.assert_request_releases_resources(main.stop_server)
-        self.assertTrue(main.STOP_REQUESTED)
-        self.assertFalse(main.RESTART_REQUESTED)
+        await self.assert_request_releases_resources(api_system.stop_server)
+        self.assertTrue(runtime.STOP_REQUESTED)
+        self.assertFalse(runtime.RESTART_REQUESTED)
 
     async def test_repeated_restart_request_cleans_up_once(self):
         async def request_twice():
-            await main.restart_server()
-            await main.restart_server()
+            await api_system.restart_server()
+            await api_system.restart_server()
 
         await self.assert_request_releases_resources(request_twice)
         self.database.add_sys_log.assert_awaited_once()
 
     async def test_signal_exit_cleans_up_once(self):
         async def signal_exit():
-            main._request_server_exit()
+            runtime._request_server_exit()
 
         await self.assert_request_releases_resources(signal_exit)
 
     async def test_cancelled_polling_task_still_releases_clients(self):
-        async with main.lifespan(main.app):
+        async with runtime.lifespan(main.app):
             await self.startup_started.wait()
-            main.polling_task.cancel()
-            await asyncio.gather(main.polling_task, return_exceptions=True)
-            main._request_server_exit()
+            runtime.polling_task.cancel()
+            await asyncio.gather(runtime.polling_task, return_exceptions=True)
+            runtime._request_server_exit()
         self.engine.close_user_client.assert_awaited_once()
         self.engine.close_bot_client.assert_awaited_once()
         self.database.close_db.assert_awaited_once()
@@ -140,13 +143,13 @@ class ServerRestartLoopTests(unittest.TestCase):
                     previous_work[0].done(),
                     "Work from the previous server cycle must end before restart",
                 )
-                self.assertFalse(main.bot_engine_load_task.cancelled())
+                self.assertFalse(runtime.bot_engine_load_task.cancelled())
                 loader_released.set()
-                self.assertIs(await main._ensure_bot_engine_loaded(), engine)
-            self.assertFalse(main.SHUTDOWN_EVENT.is_set())
-            self.assertFalse(main._cleanup_done)
-            self.assertFalse(main.RESTART_REQUESTED)
-            self.assertFalse(main.STOP_REQUESTED)
+                self.assertIs(await runtime._ensure_bot_engine_loaded(), engine)
+            self.assertFalse(runtime.SHUTDOWN_EVENT.is_set())
+            self.assertFalse(runtime._cleanup_done)
+            self.assertFalse(runtime.RESTART_REQUESTED)
+            self.assertFalse(runtime.STOP_REQUESTED)
             polling = asyncio.create_task(
                 dispatcher.start_polling(
                     bot, allowed_updates=[], handle_signals=False, close_bot_session=False
@@ -158,11 +161,11 @@ class ServerRestartLoopTests(unittest.TestCase):
             await polling
             if len(loops) == 1:
                 previous_work.append(asyncio.create_task(asyncio.Event().wait()))
-                main.bot_engine_load_task = asyncio.create_task(load_engine())
-            main._cleanup_done = True
-            main.SHUTDOWN_EVENT.set()
-            main.RESTART_REQUESTED = len(loops) == 1
-            main.STOP_REQUESTED = len(loops) == 2
+                runtime.bot_engine_load_task = asyncio.create_task(load_engine())
+            runtime._cleanup_done = True
+            runtime.SHUTDOWN_EVENT.set()
+            runtime.RESTART_REQUESTED = len(loops) == 1
+            runtime.STOP_REQUESTED = len(loops) == 2
 
         def make_server(config):
             self.assertLess(len(servers), 2, "Restart loop did not stop after the second server")
@@ -189,15 +192,15 @@ class ServerRestartLoopTests(unittest.TestCase):
                 "should_auto_open_browser": Mock(return_value=False),
                 "launch_browser_when_ready": Mock(),
             }.items():
-                patches.enter_context(patch.object(main, name, value))
-            patches.enter_context(patch.object(main.uvicorn, "Config", Mock()))
-            patches.enter_context(patch.object(main.uvicorn, "Server", side_effect=make_server))
-            run = patches.enter_context(patch.object(main.asyncio, "run", wraps=real_asyncio_run))
+                patches.enter_context(patch.object(runtime, name, value))
+            patches.enter_context(patch.object(runtime.uvicorn, "Config", Mock()))
+            patches.enter_context(patch.object(runtime.uvicorn, "Server", side_effect=make_server))
+            run = patches.enter_context(patch.object(runtime.asyncio, "run", wraps=real_asyncio_run))
             main.run_server()
             self.assertEqual(len(loops), 2, "Both server cycles must await serve()")
             self.assertIs(loops[0], loops[1])
             run.assert_called_once()
-            self.assertIsNone(main.SERVER)
+            self.assertIsNone(runtime.SERVER)
         for server in servers:
             server.serve.assert_awaited_once()
             server.run.assert_not_called()
@@ -214,21 +217,20 @@ class EngineLoadingTests(unittest.IsolatedAsyncioTestCase):
             await released.wait()
             return engine
 
-        with patch.object(main, "bot_engine_module", None), patch.object(
-            main, "bot_engine_load_task", None
-        ), patch.object(main, "bot_engine", SimpleNamespace()), patch.object(
-            main.asyncio, "to_thread", AsyncMock(side_effect=import_engine)
+        with patch.object(runtime, "bot_engine_module", None), patch.object(runtime, "bot_engine_load_task", None
+        ), patch.object(runtime, "bot_engine", SimpleNamespace()), patch.object(
+            runtime.asyncio, "to_thread", AsyncMock(side_effect=import_engine)
         ) as importer:
-            startup = asyncio.create_task(main._ensure_bot_engine_loaded())
+            startup = asyncio.create_task(runtime._ensure_bot_engine_loaded())
             await started.wait()
             startup.cancel()
             await asyncio.gather(startup, return_exceptions=True)
             released.set()
             self.assertFalse(
-                main.bot_engine_load_task.cancelled(),
+                runtime.bot_engine_load_task.cancelled(),
                 "Cancelling startup must leave the shared import available for restart",
             )
-            self.assertIs(await main._ensure_bot_engine_loaded(), engine)
+            self.assertIs(await runtime._ensure_bot_engine_loaded(), engine)
             importer.assert_awaited_once()
 
     async def test_previously_cancelled_engine_loader_can_be_restarted(self):
@@ -236,10 +238,9 @@ class EngineLoadingTests(unittest.IsolatedAsyncioTestCase):
         cancelled_loader.cancel()
         await asyncio.gather(cancelled_loader, return_exceptions=True)
         engine = SimpleNamespace()
-        with patch.object(main, "bot_engine_module", None), patch.object(
-            main, "bot_engine_load_task", cancelled_loader
-        ), patch.object(main, "bot_engine", SimpleNamespace()), patch.object(
-            main.asyncio, "to_thread", AsyncMock(return_value=engine)
+        with patch.object(runtime, "bot_engine_module", None), patch.object(runtime, "bot_engine_load_task", cancelled_loader
+        ), patch.object(runtime, "bot_engine", SimpleNamespace()), patch.object(
+            runtime.asyncio, "to_thread", AsyncMock(return_value=engine)
         ) as importer:
-            self.assertIs(await main._ensure_bot_engine_loaded(), engine)
+            self.assertIs(await runtime._ensure_bot_engine_loaded(), engine)
             importer.assert_awaited_once()

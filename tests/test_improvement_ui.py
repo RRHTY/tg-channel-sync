@@ -14,7 +14,7 @@ const values = new Map();
 const context = {window:{TgcsApi:{}},
   localStorage:{getItem:key=>values.get(key)??null, setItem:(key,value)=>values.set(key,value)},
   Vue:{createApp(options){app=options; return {mount(){}};}}};
-for(const file of ['static/ui-components.js','static/app-methods.js','static/app.js']) vm.runInNewContext(fs.readFileSync(file,'utf8'), context);
+for(const file of ['static/ui-components.js','static/app-methods.js','static/app.js']) vm.runInNewContext(require('./tests/frontend_assets.cjs').read(file), context);
 '''
         result = subprocess.run([shutil.which('node'), '-e', setup + script], cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, encoding='utf-8', timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)

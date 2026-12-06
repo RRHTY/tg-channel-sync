@@ -1,3 +1,4 @@
+from frontend_assets import read_frontend_script
 import unittest
 from pathlib import Path
 
@@ -15,7 +16,7 @@ class LogUiConfigTests(unittest.TestCase):
         self.assertIn("const ActionBar =", content)
 
     def test_setup_and_settings_reuse_form_layout_components(self):
-        content = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        content = read_frontend_script('app.js')
 
         self.assertIn("components:{ AppCard, SectionHeader, FormSection, FieldGroup, ActionBar, BotApiHint, LanguageSelect }", content)
         self.assertIn("components:{ AppCard, SectionHeader, FormSection, FieldGroup, ActionBar, BotApiHint, UserAuthPanel, SettingSectionNav, SettingGroup, ToggleField, FieldBadge, LanguageSelect }", content)
@@ -24,7 +25,7 @@ class LogUiConfigTests(unittest.TestCase):
         self.assertIn("<action-bar", content)
 
     def test_settings_panel_contains_log_retention_fields(self):
-        content = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        content = read_frontend_script('app.js')
 
         self.assertIn("系统日志保留条数", content)
         self.assertIn("消息日志保留条数", content)
@@ -38,7 +39,7 @@ class LogUiConfigTests(unittest.TestCase):
         self.assertIn('@export-msg-logs="exportMessageLogs"', content)
 
     def test_saved_messages_target_hides_channel_inputs(self):
-        content = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        content = read_frontend_script('app.js')
 
         self.assertIn('v-if="!to_saved" v-model="target"', content)
         self.assertEqual(content.count('v-if="form.target_type !== \'saved\'"'), 2)
@@ -51,7 +52,7 @@ class LogUiConfigTests(unittest.TestCase):
         self.assertIn('class="service-menu"', content)
 
     def test_home_controls_have_accessible_structure(self):
-        content = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        content = read_frontend_script('app.js')
 
         self.assertIn('class="status-grid"', content)
         self.assertIn('class="mode-switch"', content)
@@ -61,14 +62,14 @@ class LogUiConfigTests(unittest.TestCase):
         self.assertIn('class="delete-action"', content)
 
     def test_sync_options_are_available_without_expanding_a_panel(self):
-        app_content = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        app_content = read_frontend_script('app.js')
         self.assertNotIn('更多选项', app_content)
         self.assertEqual(app_content.count('class="sync-options"'), 2)
         self.assertIn('每条消息间隔（秒）', app_content)
         self.assertIn('机器人无法读取或发送时，改用 Telegram 账号', app_content)
 
     def test_log_viewer_uses_one_switchable_panel(self):
-        content = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        content = read_frontend_script('app.js')
 
         self.assertIn('activeKind:"system"', content)
         self.assertIn('class="log-switch"', content)
@@ -104,16 +105,16 @@ class LogUiConfigTests(unittest.TestCase):
         self.assertIn(".version-badge-update", content)
 
     def test_templates_use_theme_classes_instead_of_old_primary_colors(self):
-        app_content = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
-        methods_content = (ROOT / "static" / "app-methods.js").read_text(encoding="utf-8")
+        app_content = read_frontend_script('app.js')
+        methods_content = read_frontend_script('app-methods.js')
 
         self.assertNotIn("text-indigo-700", app_content)
         self.assertNotIn("bg-indigo-600", app_content)
         self.assertIn('"nav-active"', methods_content)
 
     def test_settings_exposes_live_theme_selection(self):
-        app_content = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
-        methods_content = (ROOT / "static" / "app-methods.js").read_text(encoding="utf-8")
+        app_content = read_frontend_script('app.js')
+        methods_content = read_frontend_script('app-methods.js')
         index_content = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
 
         for name in ("CLover", "Sakura Pop", "Mint Melody", "Starlight"):
@@ -144,14 +145,14 @@ class LogUiConfigTests(unittest.TestCase):
         self.assertLess(restore_script, stylesheet)
 
     def test_adding_filter_rule_preserves_selection_fields(self):
-        content = (ROOT / "static" / "app-methods.js").read_text(encoding="utf-8")
+        content = read_frontend_script('app-methods.js')
 
         self.assertIn('rule_type: submittedRule.rule_type', content)
         self.assertIn('is_case_sensitive: submittedRule.is_case_sensitive', content)
         self.assertNotIn('this.newFilter = { rule_type: "replace"', content)
 
     def test_view_navigation_does_not_return_to_page_top(self):
-        content = (ROOT / "static" / "app-methods.js").read_text(encoding="utf-8")
+        content = read_frontend_script('app-methods.js')
 
         self.assertIn("navigateTo(view)", content)
         self.assertNotIn('window.scrollTo(', content)

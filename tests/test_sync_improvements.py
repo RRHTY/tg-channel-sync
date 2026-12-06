@@ -1,3 +1,4 @@
+from storage import logs as db_logs
 import asyncio
 import json
 import sqlite3
@@ -7,7 +8,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import database as db
-import main
+from web import runtime
+from web.routes import filters as api_filters
+from web.routes import logs as api_logs
 from services import sync_services
 from services import filter_rules
 import test_database as database_tests
@@ -30,8 +33,8 @@ class SyncImprovementTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_advances_to_end_of_each_ascending_batch(self):
         await db.init_db()
-        with patch.object(main, 'SHUTDOWN_EVENT', asyncio.Event()), patch.object(main, 'get_user_auth_status', AsyncMock(return_value={})), patch.object(main, 'app_info_cache', {}):
-            response = await main.sse_stream(SimpleNamespace(is_disconnected=AsyncMock(return_value=False)))
+        with patch.object(runtime, 'SHUTDOWN_EVENT', asyncio.Event()), patch.object(api_logs, 'get_user_auth_status', AsyncMock(return_value={})), patch.object(runtime, 'app_info_cache', {}):
+            response = await api_logs.sse_stream(SimpleNamespace(is_disconnected=AsyncMock(return_value=False)))
             stream = response.body_iterator
             try:
                 await anext(stream)
@@ -88,7 +91,7 @@ class SyncImprovementTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_log_retention_handles_gaps_and_clear(self):
         await db.init_db()
-        with patch.object(db, 'get_log_retention_limit', return_value=3):
+        with patch.object(db_logs, 'get_log_retention_limit', return_value=3):
             for i in range(8):
                 await db.add_msg_log('SEND', str(i))
             await db._execute('DELETE FROM message_logs WHERE id = 7', commit=True)
@@ -101,15 +104,15 @@ class SyncImprovementTests(unittest.IsolatedAsyncioTestCase):
     async def test_rule_api_updates_preview_and_invalid_edit_preserves_cache(self):
         await db.init_db()
         await db.add_filter_rule('replace', 'hello', 'hi')
-        rule = (await main.get_filter_rules())[0]
+        rule = (await api_filters.get_filter_rules())[0]
         self.assertTrue(rule['enabled'])
-        result = await main.update_filter_rule(rule['id'], main.FilterRuleUpdate(replacement='bye'))
+        result = await api_filters.update_filter_rule(rule['id'], api_filters.FilterRuleUpdate(replacement='bye'))
         self.assertEqual(result['status'], 'success')
         self.assertEqual(await db.apply_message_filters('hello', False, ''), (False, 'bye'))
-        result = await main.update_filter_rule(rule['id'], main.FilterRuleUpdate(pattern='['))
+        result = await api_filters.update_filter_rule(rule['id'], api_filters.FilterRuleUpdate(pattern='['))
         self.assertEqual(result['status'], 'error')
         self.assertEqual(await db.apply_message_filters('hello', False, ''), (False, 'bye'))
-        preview = await main.preview_filter_chain_route(main.FilterChainPreview(text='hello'))
+        preview = await api_filters.preview_filter_chain_route(api_filters.FilterChainPreview(text='hello'))
         self.assertEqual(preview['text'], 'bye')
         self.assertEqual(preview['matched_rule_ids'], [rule['id']])
 

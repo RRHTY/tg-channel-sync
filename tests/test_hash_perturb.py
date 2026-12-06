@@ -1,3 +1,4 @@
+from web.routes import sync as api_sync
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,13 +14,13 @@ class HashPerturbTests(unittest.TestCase):
         import main
 
         async def run_test():
-            with patch("main.sync_state", {"is_syncing": False}), \
-                 patch("main.bot_engine.aiogram_bot", object()), \
-                 patch("main.bot_engine.pyro_user_app", SimpleNamespace(is_initialized=True)), \
-                 patch("main.resolve_chat_id", AsyncMock(side_effect=[-1001, -1002])), \
-                 patch("main.db.add_sys_log", AsyncMock()), \
-                 patch("main.process_master_sync", AsyncMock()):
-                result = await main.start_sync(
+            with patch("web.runtime.sync_state", {"is_syncing": False}), \
+                 patch("web.runtime.bot_engine.aiogram_bot", object()), \
+                 patch("web.runtime.bot_engine.pyro_user_app", SimpleNamespace(is_initialized=True)), \
+                 patch("web.routes.sync.resolve_chat_id", AsyncMock(side_effect=[-1001, -1002])), \
+                 patch("web.runtime.db.add_sys_log", AsyncMock()), \
+                 patch("web.runtime.process_master_sync", AsyncMock()):
+                result = await api_sync.start_sync(
                     BackgroundTasks(),
                     mode="clone",
                     sender="bot",

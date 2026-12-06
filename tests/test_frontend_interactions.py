@@ -11,7 +11,7 @@ const context = {
   Vue: {createApp(options) {app = options; return {mount() {}};}},
   window: {TgcsApi: {}, TgcsUi: {}},
 };
-vm.runInNewContext(fs.readFileSync('static/app.js', 'utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'), context);
 function component(name, extra = {}) {
   const definition = app.components[name];
   return {...definition.data?.(), ...definition.methods, ...extra};
@@ -43,7 +43,7 @@ class FrontendInteractionTests(unittest.TestCase):
     postForm: (url, value) => {requests++; submitted = value; return response.promise;},
     ensureSuccess: value => value,
   };
-  vm.runInNewContext(fs.readFileSync('static/app-methods.js', 'utf8'), context);
+  vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app-methods.js'), context);
   const draft = {rule_type:'drop', pattern:'ad', replacement:'', is_case_sensitive:1};
   const state = {...context.window.TgcsAppMethods, filterSaving:false, newFilter:draft,
     handleApiError() {errors++;}, showToast() {}, loadFilters:async () => {}};

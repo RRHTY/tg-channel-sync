@@ -11,7 +11,7 @@ class SyncRestoreUiTests(unittest.TestCase):
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
 let stored = JSON.stringify({mode:'clone', source_id:'123', force_send:'1', bot_token:'secret'});
 const context = { window:{TgcsApi:{}}, localStorage:{getItem:()=>stored, setItem:(k,v)=>stored=v, removeItem:()=>stored=null} };
-vm.runInNewContext(fs.readFileSync('static/app-methods.js','utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app-methods.js'), context);
 const state = { ...context.window.TgcsAppMethods, syncForm:{mode:'api',source_id:'',force_send:'0'}, syncStatus:{is_syncing:false}, showToast(){}, lastSyncParams:null };
 state.loadLastSyncParams();
 assert.equal(state.syncForm.mode, 'api');
@@ -36,7 +36,7 @@ state.clearLastSyncParams(); assert.equal(stored, null); assert.equal(state.last
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
 const element = {querySelector:()=>({focus(){}}), scrollIntoView(){}};
 const context = {window:{TgcsApi:{}}, document:{getElementById:()=>element, querySelector:()=>({focus(){}})}, history:{replaceState(){}}, location:{pathname:'/',search:''}};
-vm.runInNewContext(fs.readFileSync('static/app-methods.js','utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app-methods.js'), context);
 const state = {...context.window.TgcsAppMethods, syncForm:{force_send:'1'}, syncStatus:{is_syncing:false}, syncStarting:false, workspaceSection:'automatic', currentView:'home', $nextTick:fn=>fn(), showToast(){}};
 state.useMapping({source_id:-123, target_id:-456, target_type:'saved'});
 assert.equal(state.workspaceSection, 'history');
@@ -57,7 +57,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), vm = requ
 let visible = false;
 const panel = {scrollTop:300, scrollHeight:1200, clientHeight:320, getClientRects:()=>visible ? [{}] : []};
 const context = {window:{TgcsApi:{}}, document:{getElementById:id=>id==='sys-log-panel' ? panel : null}};
-vm.runInNewContext(fs.readFileSync('static/app-methods.js','utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app-methods.js'), context);
 const state = {...context.window.TgcsAppMethods};
 state.scrollLogsToBottom(); assert.equal(panel.scrollTop, 300);
 panel.scrollHeight = 0; panel.clientHeight = 0; panel.scrollTop = 0;
