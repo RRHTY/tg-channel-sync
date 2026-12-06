@@ -1,10 +1,10 @@
 // 设置页及账号登录表单；配置持久化由配置方法负责。
 (() => {
-  const { AppCard, SectionHeader, FormSection, FieldGroup, FieldBadge, ActionBar, SettingSectionNav, SettingGroup, ToggleField, LanguageSelect } = window.TgcsUi;
+  const { AppCard, SectionHeader, FormSection, FieldGroup, FieldBadge, ActionBar, SettingSectionNav, SettingGroup, ToggleField, LanguageSelect, HelpHint } = window.TgcsUi;
   const { BotApiHint } = window.TgcsComponents;
 const UserAuthPanel = {
   props:["auth","submitting","cooldown"],
-  components:{ AppCard, SectionHeader, ActionBar, FieldBadge },
+  components:{ AppCard, SectionHeader, ActionBar, FieldBadge, HelpHint },
   data(){ return { phoneNumber:"", phoneCode:"", password:"" }; },
   watch:{ auth:{ immediate:true, handler(v){ if(v && v.phone_number) this.phoneNumber = v.phone_number; } } },
   template:`
@@ -36,16 +36,10 @@ const UserAuthPanel = {
         </div>
 
         <div v-if="auth.status !== 'authorized'" class="settings-auth-step">
-          <div class="settings-auth-step-title">
-            {{ $t(auth.awaiting_password ? '输入两步验证密码' : (auth.awaiting_code ? '输入验证码' : '输入手机号')) }}
+          <div class="heading-with-help">
+            <div class="settings-auth-step-title">{{ $t(auth.awaiting_password ? '输入两步验证密码' : (auth.awaiting_code ? '输入验证码' : '输入手机号')) }}</div>
+            <help-hint label="Telegram 账号" :text="auth.awaiting_password ? '如果账号开启了两步验证，请输入密码登录。' : (auth.awaiting_code ? '请填写 Telegram 发来的验证码。' : '请使用你的 Telegram 手机号，包含国家或地区代码。')"></help-hint>
           </div>
-          <p class="settings-auth-step-description">
-            {{ $t(auth.awaiting_password
-              ? '如果账号开启了两步验证，请输入密码登录。'
-              : (auth.awaiting_code
-                ? '请填写 Telegram 发来的验证码。'
-                : '请使用你的 Telegram 手机号，包含国家或地区代码。')) }}
-          </p>
 
           <div class="form-stack mt-3">
             <div v-if="!auth.awaiting_code && !auth.awaiting_password" class="flex flex-col gap-3 md:flex-row">
@@ -106,7 +100,7 @@ const SettingsPanel = {
   },
   // Legacy layout signature kept for UI regression tests:
   // components:{ AppCard, SectionHeader, FormSection, FieldGroup, ActionBar, BotApiHint, UserAuthPanel }
-  components:{ AppCard, SectionHeader, FormSection, FieldGroup, ActionBar, BotApiHint, UserAuthPanel, SettingSectionNav, SettingGroup, ToggleField, FieldBadge, LanguageSelect },
+  components:{ AppCard, SectionHeader, FormSection, FieldGroup, ActionBar, BotApiHint, UserAuthPanel, SettingSectionNav, SettingGroup, ToggleField, FieldBadge, LanguageSelect, HelpHint },
   template:`
     <div class="settings-shell">
       <app-card id="settings-appearance" class="settings-section-card">
@@ -166,7 +160,7 @@ const SettingsPanel = {
               </field-group>
               <field-group class="span-12" label="自建机器人接口地址（选填）">
                 <input v-model="config.telegram.bot_api_base_url" type="text" class="input-box">
-                <bot-api-hint></bot-api-hint>
+                <template #hint><bot-api-hint></bot-api-hint></template>
               </field-group>
               <field-group class="span-6" label="账号 API ID">
                 <input v-model="config.telegram.api_id" type="number" class="input-box">
@@ -332,7 +326,7 @@ const SettingsPanel = {
         <div class="settings-section-header !mb-0 !border-b-0 !pb-0">
           <div class="settings-section-title-row">
             <h2 class="settings-section-title">{{ $t('操作') }}</h2>
-            <span class="settings-compact-note">{{ $t('修改机器人、账号或网络设置后，需要重启程序。') }}</span>
+            <help-hint label="操作" text="修改机器人、账号或网络设置后，需要重启程序。"></help-hint>
           </div>
         </div>
         <action-bar class-name="action-bar mt-3">

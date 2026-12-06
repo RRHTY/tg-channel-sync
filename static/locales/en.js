@@ -1,5 +1,6 @@
 window.TgcsLocales = window.TgcsLocales || {};
 window.TgcsLocales.en = {
+  "查看说明：{label}": "Help: {label}",
   "公开频道同步": "Public channel sync",
   "保存规则": "Save rule",
   "取消编辑": "Cancel editing",

@@ -1,9 +1,9 @@
 // 频道映射的新增、编辑与启停表单。
 (() => {
-  const { AppCard, FieldGroup, MappingOptionBadges, EmptyState } = window.TgcsUi;
+  const { AppCard, FieldGroup, MappingOptionBadges, EmptyState, HelpHint } = window.TgcsUi;
 const ChannelMapping = {
   props:["mappings", "saveMapping", "updateMapping"],
-  components:{ AppCard, FieldGroup, MappingOptionBadges, EmptyState },
+  components:{ AppCard, FieldGroup, MappingOptionBadges, EmptyState, HelpHint },
   data(){ return { source:"", target:"", realtime_sender:"bot", realtime_fallback_to_user:true, realtime_hash_perturb:false, to_saved:false, saving:false, adding:false, editing:null, editForm:{}, actionKey:"" }; },
   computed:{ mappingCount(){ return this.mappings?.mappings?.length || 0; } },
   methods:{
@@ -53,7 +53,7 @@ const ChannelMapping = {
   },
   template:`
     <app-card class="mapping-workspace">
-      <div class="panel-heading"><div><h2 class="panel-title">{{ $t('自动同步') }}</h2></div><div class="workspace-heading-actions"><span class="field-badge field-badge-muted">{{ $t('{count} 条', { count:mappingCount }) }}</span><button type="button" class="mapping-add-toggle" :class="adding ? 'btn-secondary' : 'btn-primary'" :disabled="saving" :aria-expanded="adding" aria-controls="mapping-add-form" @click="toggleAdd"><svg v-if="!adding" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>{{ $t(adding ? '取消添加' : '新增同步') }}</button></div></div>
+      <div class="panel-heading"><div class="heading-with-help"><h2 class="panel-title">{{ $t('自动同步') }}</h2><help-hint label="暂停期间的消息怎么办？" text="正在发送的消息不会撤回。用 Telegram 账号读取的公开频道会在恢复后补齐；由机器人接收的消息，需要手动运行历史同步来补齐。"></help-hint></div><div class="workspace-heading-actions"><span class="field-badge field-badge-muted">{{ $t('{count} 条', { count:mappingCount }) }}</span><button type="button" class="mapping-add-toggle" :class="adding ? 'btn-secondary' : 'btn-primary'" :disabled="saving" :aria-expanded="adding" aria-controls="mapping-add-form" @click="toggleAdd"><svg v-if="!adding" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>{{ $t(adding ? '取消添加' : '新增同步') }}</button></div></div>
       <fieldset v-show="adding" id="mapping-add-form" class="mapping-form" :disabled="saving" :aria-busy="saving">
         <div class="form-row">
           <field-group label="来源频道"><input v-model="source" :disabled="saving" :placeholder="$t('ID、@用户名或 t.me 链接')" class="input-box"></field-group>
@@ -87,7 +87,6 @@ const ChannelMapping = {
         </article>
         <empty-state v-if="!mappingCount" text="选好两个频道，新增消息就会自动复制过去。"></empty-state>
       </div>
-      <details class="compact-details mt-3"><summary>{{ $t('暂停期间的消息怎么办？') }}</summary><p class="field-hint">{{ $t('正在发送的消息不会撤回。用 Telegram 账号读取的公开频道会在恢复后补齐；由机器人接收的消息，需要手动运行历史同步来补齐。') }}</p></details>
     </app-card>
   `
 };

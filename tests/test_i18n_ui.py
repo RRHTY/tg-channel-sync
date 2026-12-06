@@ -148,7 +148,7 @@ assert.equal(component.$t(component.appInfo.bot.status), '已连接');
         self.run_node(r'''
 let root;
 context.Vue = {createApp(options) {root = options; return {mount() {}, mixin() {}, use(plugin) {plugin.install(this); return this;}};}};
-vm.runInNewContext(fs.readFileSync('static/ui-components.js', 'utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/ui-components.js'), context);
 vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'), context);
 const select = context.window.TgcsUi.LanguageSelect;
 assert.ok(select, 'a shared language selector keeps both entry points consistent');
@@ -172,7 +172,7 @@ assert.equal(tone('未配置'), 'status-tone-negative');
         self.run_node(r'''
 let root;
 context.Vue = {createApp(options) {root = options; return {mount() {}, mixin() {}, use(plugin) {plugin.install(this); return this;}};}};
-vm.runInNewContext(fs.readFileSync('static/ui-components.js', 'utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/ui-components.js'), context);
 vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'), context);
 const {value} = make();
 const expression = [...root.components.SyncPanel.template.matchAll(/\{\{([\s\S]*?)\}\}/g)]
@@ -190,7 +190,7 @@ for (const original of ['已连接', '10 条', '配置已保存', '自动同步'
         self.run_node(r'''
 let root;
 context.Vue = {createApp(options) {root = options; return {mount() {}, mixin() {}, use(plugin) {plugin.install(this); return this;}};}};
-vm.runInNewContext(fs.readFileSync('static/ui-components.js', 'utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/ui-components.js'), context);
 vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'), context);
 const menu = context.window.TgcsUi.LanguageMenu;
 assert.ok(menu, 'the header language switch must be available on every view');
@@ -216,7 +216,7 @@ assert.ok(header.includes('https://github.com/RRHTY/tg-channel-sync'));
         self.run_node(r'''
 let root;
 context.Vue = {createApp(options) {root = options; return {mount() {}, mixin() {}, use(plugin) {plugin.install(this); return this;}};}};
-vm.runInNewContext(fs.readFileSync('static/ui-components.js', 'utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/ui-components.js'), context);
 vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'), context);
 const components = {...context.window.TgcsUi, ...root.components};
 const visited = new Set(), missing = [];
@@ -259,7 +259,7 @@ for (const file of ['static/index.html', 'static/app.js', 'static/ui-components.
 assert.deepEqual([...new Set(missing)], [], 'frontend translations missing from English dictionary');
 let root;
 context.Vue = {createApp(options) {root = options; return {mount() {}, mixin() {}, use(plugin) {plugin.install(this); return this;}};}};
-vm.runInNewContext(fs.readFileSync('static/ui-components.js', 'utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/ui-components.js'), context);
 vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/app.js'), context);
 const components = {...context.window.TgcsUi, ...root.components};
 const visited = new Set();
@@ -273,8 +273,12 @@ function checkProps(name, component) {
 }
 for (const [name, component] of Object.entries(components)) checkProps(name, component);
 assert.deepEqual([...new Set(missing)], [], 'display props missing from English dictionary');
-for (const [name, prop] of [['SectionHeader', 'title'], ['SectionHeader', 'description'], ['FieldGroup', 'label'], ['FieldGroup', 'hint'], ['FieldGroup', 'badge'], ['FieldBadge', 'text'], ['SettingGroup', 'title'], ['SettingGroup', 'description'], ['ToggleField', 'label'], ['ToggleField', 'description']]) {
+for (const [name, prop] of [['HelpHint', 'text'], ['SectionHeader', 'title'], ['FieldGroup', 'label'], ['FieldGroup', 'badge'], ['FieldBadge', 'text'], ['SettingGroup', 'title'], ['ToggleField', 'label'], ['ToggleField', 'description']]) {
   assert.ok(context.window.TgcsUi[name].template.includes('$t(' + prop + ')'), name + '.' + prop + ' must render translated');
+}
+for (const [name, prop] of [['SectionHeader', 'description'], ['FieldGroup', 'hint'], ['SettingGroup', 'description']]) {
+  assert.equal(context.window.TgcsUi[name].components.HelpHint, context.window.TgcsUi.HelpHint);
+  assert.ok(context.window.TgcsUi[name].template.includes(':text="' + prop + '"'), name + '.' + prop + ' must use the translated help component');
 }
 ''')
 

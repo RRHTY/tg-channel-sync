@@ -98,6 +98,21 @@
 fieldset.form-surface { min-width: 0; border: 0; padding: 0; margin: 0; }
 .restore-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11px; color: #64748b; margin-bottom: 12px; }
 .field-hint { margin: 0; color: #64748b; font-size: 12px; line-height: 1.65; }
+/* 辅助说明浮在内容上方，不挤占字段或卡片的纵向空间。 */
+.heading-with-help, .mode-controls, .help-action { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.heading-with-help { flex-wrap: wrap; }
+.mode-controls .mode-switch { flex: 1; min-width: 0; }
+.help-action > .btn-secondary { flex: 1; }
+.help-hint { display: inline-flex; flex: 0 0 auto; vertical-align: middle; line-height: 1; }
+:root .help-trigger { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 24px; padding: 0; border: 0; border-radius: 50%; color: var(--muted); background: transparent; cursor: pointer; }
+:root .help-trigger:hover, :root .help-trigger[aria-expanded="true"] { color: var(--primary-ink); background: var(--primary-soft); }
+:root .help-trigger:focus-visible { outline: 2px solid var(--primary-dark); outline-offset: 2px; }
+.help-trigger svg { width: 18px; height: 18px; }
+.help-popup { position: fixed; z-index: 100; display: block; width: min(320px, calc(100% - 24px)); padding: 6px 0 0; }
+.help-popup-above { padding: 0 0 6px; }
+.help-bubble { display: block; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); box-shadow: 0 6px 20px rgba(36, 43, 61, .14); font-size: 13px; font-weight: 400; line-height: 1.6; overflow-wrap: anywhere; }
+.choice-copy-inline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.choice-copy-inline .choice-description { display: inline; margin: 0; }
 .inline-warning { padding: 10px 12px; border: 1px solid #f3dc9e; border-radius: 12px; background: #fffbeb; color: #854d0e; font-size: 12px; line-height: 1.6; }
 .text-action { padding: 0 3px; text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
 .compact-details {

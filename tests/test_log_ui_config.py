@@ -19,7 +19,7 @@ class LogUiConfigTests(unittest.TestCase):
         content = read_frontend_script('app.js')
 
         self.assertIn("components:{ AppCard, SectionHeader, FormSection, FieldGroup, ActionBar, BotApiHint, LanguageSelect }", content)
-        self.assertIn("components:{ AppCard, SectionHeader, FormSection, FieldGroup, ActionBar, BotApiHint, UserAuthPanel, SettingSectionNav, SettingGroup, ToggleField, FieldBadge, LanguageSelect }", content)
+        self.assertIn("components:{ AppCard, SectionHeader, FormSection, FieldGroup, ActionBar, BotApiHint, UserAuthPanel, SettingSectionNav, SettingGroup, ToggleField, FieldBadge, LanguageSelect, HelpHint }", content)
         self.assertIn("<form-section", content)
         self.assertIn("<field-group", content)
         self.assertIn("<action-bar", content)

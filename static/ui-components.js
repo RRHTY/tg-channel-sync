@@ -1,13 +1,16 @@
 (() => {
+const HelpHint = window.TgcsHelpHint;
 const AppCard = {
   template: `<section class="card"><slot></slot></section>`,
 };
 
 const SectionHeader = {
   props: ["title", "description", "titleClass", "descriptionClass"],
+  components: { HelpHint },
   template: `<div class="section-header">
-    <h2 :class="titleClass || 'section-title'">{{ $t(title) }}</h2>
-    <p v-if="description" :class="descriptionClass || 'section-description'">{{ $t(description) }}</p>
+    <div class="heading-with-help"><h2 :class="titleClass || 'section-title'">{{ $t(title) }}</h2>
+      <help-hint v-if="description" :label="title" :text="description"></help-hint>
+    </div>
   </div>`,
 };
 
@@ -28,6 +31,7 @@ const FormSection = {
 let fieldGroupSequence = 0;
 const FieldGroup = {
   props: ["label", "hint", "labelClass", "hintClass", "wrapperClass", "badge", "badgeClass"],
+  components: { HelpHint },
   data() { return { fieldId: "tgcs-field-" + (++fieldGroupSequence) }; },
   mounted() { this.connectLabel(); },
   updated() { this.connectLabel(); },
@@ -39,7 +43,7 @@ const FieldGroup = {
       if (!control) { label.removeAttribute("for"); return; }
       if (!control.id) control.id = this.fieldId;
       label.htmlFor = control.id;
-      if (this.hint) {
+      if (this.hint || this.$slots.hint) {
         const ids = new Set((control.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean));
         ids.add(this.fieldId + "-hint");
         control.setAttribute("aria-describedby", [...ids].join(" "));
@@ -47,15 +51,17 @@ const FieldGroup = {
     },
   },
   template: `<div :class="wrapperClass || 'field-group'">
-    <div v-if="label || badge" class="field-label-row">
+    <div v-if="label || badge || hint || $slots.hint" class="field-label-row">
       <label v-if="label" :class="labelClass || 'field-label'">{{ $t(label) }}</label>
+      <help-hint v-if="hint || $slots.hint" :label="label" :text="hint" :description-id="fieldId + '-hint'">
+        <template v-if="$slots.hint" #default><slot name="hint"></slot></template>
+      </help-hint>
       <span
         v-if="badge"
         :class="badgeClass || 'field-badge'"
       >{{ $t(badge) }}</span>
     </div>
     <slot></slot>
-    <p v-if="hint" :id="fieldId + '-hint'" :class="hintClass || 'field-hint'">{{ $t(hint) }}</p>
   </div>`,
 };
 
@@ -99,15 +105,15 @@ const SettingSectionNav = {
 
 const SettingGroup = {
   props: ["title", "description", "badge", "bodyClass"],
-  components: { FieldBadge },
+  components: { FieldBadge, HelpHint },
   template: `<section class="settings-group">
     <div class="settings-group-header">
       <div class="settings-group-copy">
         <div class="settings-group-title-row">
           <h3 class="settings-group-title">{{ $t(title) }}</h3>
+          <help-hint v-if="description" :label="title" :text="description"></help-hint>
           <field-badge v-if="badge" :text="badge" tone="muted"></field-badge>
         </div>
-        <p v-if="description" class="settings-group-description">{{ $t(description) }}</p>
       </div>
     </div>
     <div :class="bodyClass || 'settings-group-body'"><slot></slot></div>
@@ -130,9 +136,9 @@ const ToggleField = {
     <span class="toggle-field-copy">
       <span class="toggle-field-title-row">
         <span class="toggle-field-title">{{ $t(label) }}</span>
+        <span v-if="description" class="toggle-field-description">{{ $t(description) }}</span>
         <field-badge v-if="badge" :text="badge" tone="muted"></field-badge>
       </span>
-      <span v-if="description" class="toggle-field-description">{{ $t(description) }}</span>
     </span>
     <input
       type="checkbox"
@@ -306,6 +312,7 @@ const LanguageMenu = {
 };
 
 window.TgcsUi = {
+  HelpHint,
   LanguageSelect,
   LanguageMenu,
   AppCard,
