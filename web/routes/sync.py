@@ -43,13 +43,13 @@ def _reserve_history_start(func):
     return guarded
 
 
-async def _run_reserved_sync(sync_func, *args):
+async def _run_reserved_sync(sync_func, *args, **kwargs):
     try:
         if sync_state.get("stop_requested"):
             sync_state["result"] = SyncResult().snapshot(stopped=True)
             return
         sync_state["starting"] = False
-        await sync_func(*args)
+        await sync_func(*args, **kwargs)
     except asyncio.CancelledError:
         sync_state["result"] = SyncResult().snapshot(stopped=True)
         raise
@@ -80,10 +80,11 @@ async def start_sync(
     target_type: str = Form("channel"),
 ):
     json_media_group_window_seconds = getattr(json_media_group_window_seconds, "default", json_media_group_window_seconds)
+    json_data = None
     try:
         validate_sync_request(mode, sender, target_type, source_id, target_id, delay, start_id, end_id, json_media_group_window_seconds)
         if mode == "json":
-            await asyncio.to_thread(load_json_export, json_path)
+            json_data = await asyncio.to_thread(load_json_export, json_path)
     except ValueError as exc:
         return {"status": "error", "message": str(exc)}
     loaded_bot_engine = runtime._get_loaded_or_patched_bot_engine()
@@ -145,6 +146,7 @@ async def start_sync(
         hash_perturb == "1",
         clone_fallback_to_user == "1",
         target_type,
+        **({"json_data": json_data} if mode == "json" else {}),
     )
 
     target_label = "收藏夹" if is_saved_target else target_id

@@ -56,16 +56,14 @@ jobs:
       - name: Run tests
         run: python -m pytest -q
 
-      - name: Build and smoke-test native archive
+      - name: Build archive and smoke-test native binary
         run: python scripts/build_release.py
 
-      - name: Upload verified native archive
+      - name: Upload native archive
         uses: actions/upload-artifact@v7
         with:
           name: native-${{ matrix.platform }}
-          path: |
-            dist-release/*-${{ matrix.platform }}.zip
-            dist-release/*-${{ matrix.platform }}.sha256
+          path: dist-release/*-${{ matrix.platform }}.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -93,7 +91,7 @@ jobs:
           path: dist-release
           merge-multiple: true
 
-      - name: Verify release assets and combine checksums
+      - name: Check release asset names and archive entries
         run: python scripts/prepare_release.py --assets-dir dist-release --tag "$RELEASE_TAG"
 
       - name: Create or update GitHub Release
@@ -104,7 +102,6 @@ jobs:
           notes="docs/releases/${RELEASE_TAG}.md"
           windows="dist-release/tg-channel-sync-${RELEASE_TAG}-windows-x64.zip"
           linux="dist-release/tg-channel-sync-${RELEASE_TAG}-linux-x64.zip"
-          sums="dist-release/SHA256SUMS.txt"
           test -f "$notes"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file "$notes"
@@ -112,12 +109,12 @@ jobs:
             while IFS= read -r asset; do
               test -n "$asset" || continue
               case "$asset" in
-                "$(basename "$windows")"|"$(basename "$linux")"|"$(basename "$sums")") ;;
+                "$(basename "$windows")"|"$(basename "$linux")") ;;
                 *) gh release delete-asset "$RELEASE_TAG" "$asset" --yes ;;
               esac
             done <<< "$release_assets"
-            gh release upload "$RELEASE_TAG" "$windows" "$linux" "$sums" --clobber
+            gh release upload "$RELEASE_TAG" "$windows" "$linux" --clobber
           else
-            gh release create "$RELEASE_TAG" "$windows" "$linux" "$sums" \
+            gh release create "$RELEASE_TAG" "$windows" "$linux" \
               --verify-tag --title "$RELEASE_TAG" --notes-file "$notes" --latest
           fi

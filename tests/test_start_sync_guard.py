@@ -1,5 +1,8 @@
 import asyncio
 import unittest
+import json
+import tempfile
+from pathlib import Path
 from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -100,3 +103,19 @@ class StartSyncGuardTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "worker failed"):
             await background()
         self.assertFalse(api_sync.sync_state["is_syncing"])
+
+    async def test_json_task_reuses_submission_data_after_file_changes(self):
+        original = {'id': 123, 'messages': [{'id': 1, 'text': 'accepted'}]}
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'temp') as folder:
+            path = Path(folder) / 'result.json'
+            path.write_text(json.dumps(original), encoding='utf-8')
+            background = BackgroundTasks()
+            result = await api_sync.start_sync(
+                background, mode='json', sender='bot', source_id='', target_id='target',
+                delay=.5, start_id=0, end_id=0, json_path=str(path), json_source_username='',
+                json_media_group_window_seconds=3, force_send='0', hash_perturb='0',
+                clone_fallback_to_user='0', target_type='channel')
+            self.assertEqual(result['status'], 'success')
+            path.write_text('{changed after validation', encoding='utf-8')
+            await background()
+        self.assertEqual(self.worker.await_args.kwargs['json_data'], original)

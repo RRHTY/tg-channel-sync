@@ -22,6 +22,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn("gh release edit \"$RELEASE_TAG\" --title \"$RELEASE_TAG\" --notes-file \"$notes\" --latest", workflow)
         self.assertNotIn("dist-release/*.zip", workflow)
         self.assertNotIn("pull_request_target", workflow)
+        self.assertNotIn('.sha256', workflow)
+        self.assertNotIn('SHA256SUMS', workflow)
 
         dockerignore = (PROJECT_ROOT / ".dockerignore").read_text(encoding="utf-8")
         self.assertIn("dist-release/", dockerignore)

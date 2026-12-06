@@ -1,5 +1,5 @@
 """Desktop 富消息附件：解析已导出的本地文件，保留媒体种类与说明。"""
-from pathlib import Path
+from services.export_paths import resolve_export_path
 
 from .desktop_text import convert_text
 
@@ -10,7 +10,7 @@ def convert_caption(node):
 
 def _exported_file(node, key, json_dir):
     value = node.get(key)
-    if not value or not (Path(json_dir) / value).is_file():
+    if not value or not resolve_export_path(json_dir, value).is_file():
         reason = node.get(f"{key}_skip_reason", "本地文件不存在")
         raise ValueError(f"Desktop 富消息媒体未完整导出: {value or key} ({reason})")
     return value

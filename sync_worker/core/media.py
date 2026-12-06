@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import os
+from services.export_paths import resolve_export_path
 
 
 TYPE_MAP = {
@@ -129,16 +129,16 @@ def has_media_spoiler(msg, msg_type, mode):
 
 def resolve_json_media(msg, json_dir):
     if msg.get("photo"):
-        return os.path.join(json_dir, msg["photo"]), "photo", None
+        return str(resolve_export_path(json_dir, msg["photo"])), "photo", None
     if msg.get("video"):
-        return os.path.join(json_dir, msg["video"]), "video", None
+        return str(resolve_export_path(json_dir, msg["video"])), "video", None
     media_type = msg.get("media_type")
     if msg.get("audio"):
-        return os.path.join(json_dir, msg["audio"]), "audio", None
+        return str(resolve_export_path(json_dir, msg["audio"])), "audio", None
     if msg.get("voice"):
-        return os.path.join(json_dir, msg["voice"]), "voice", None
+        return str(resolve_export_path(json_dir, msg["voice"])), "voice", None
     if msg.get("file"):
-        file_path = os.path.join(json_dir, msg["file"])
+        file_path = str(resolve_export_path(json_dir, msg["file"]))
         if media_type == "sticker":
             return file_path, "sticker", None
         if media_type == "video_file":

@@ -308,7 +308,7 @@ class RichRoutingTests(unittest.IsolatedAsyncioTestCase):
         guard.mark_unconfirmed.assert_awaited_once()
 
     async def test_json_inline_media_does_not_ignore_requested_perturbation(self):
-        rich = {"blocks": [{"type": "photo", "photo": {"type": "photo", "media": "photos/photo.jpg"}}]}
+        rich = {"blocks": [{"type": "photo", "photo": {"type": "photo", "media": "https://example.com/photo.jpg"}}]}
         with patch.object(json_import.db, "get_all_filter_rules", AsyncMock(return_value=[])), \
              patch.object(json_import.db, "add_msg_log", AsyncMock()) as log, \
              patch.object(json_import, "update_state_and_check_skip", AsyncMock(return_value=False)), \

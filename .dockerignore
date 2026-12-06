@@ -1,5 +1,7 @@
 .git
 .gitignore
+AGENTS.md
+.codestable/
 __pycache__/
 *.pyc
 *.pyo

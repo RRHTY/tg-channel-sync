@@ -26,6 +26,7 @@ unknown_errors.txt
 *.session-journal
 *.db
 /.codestable
+/AGENTS.md
 
 # Build artifacts
 /build/

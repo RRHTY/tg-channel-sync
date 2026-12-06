@@ -13,6 +13,7 @@ import bot_engine
 import database as db
 from app_config import get_config
 from services.sync_validation import load_json_export
+from services.export_paths import resolve_export_path
 from services.message_senders import SentResult, sender_identity
 from sync_worker.core.text import normalize_pyro_html, prepend_source_header_html
 from sync_worker.rich_messages import get_rich_message
@@ -699,10 +700,13 @@ async def process_json_sync(
     hash_perturb: bool = False,
     target_type: str = "channel",
     outcome: SyncResult | None = None,
+    *,
+    json_data: dict | None = None,
 ):
     outcome = outcome if outcome is not None else SyncResult()
     try:
-        data = await asyncio.to_thread(load_json_export, json_path)
+        # 网页提交时已解析；直接调用 worker 时仍由这里加载。任务不再重复读取整个 JSON。
+        data = json_data if json_data is not None else await asyncio.to_thread(load_json_export, json_path)
     except ValueError as exc:
         raise JsonSyncFatalError(str(exc)) from exc
 
@@ -733,7 +737,7 @@ async def process_json_sync(
                 f"JSON 源频道 @{source_username} 无法解析真实 ID，已使用稳定用户名作用域导入（链接改写仅支持 t.me/@用户名）",
             )
     else:
-        source_scope_id, uses_file_identity = export_source_id(data)
+        source_scope_id, uses_file_identity = await asyncio.to_thread(export_source_id, data)
         if json_source_username:
             await db.add_msg_log("JSON_WARN", "源频道用户名格式无效，请填写 @username 或 https://t.me/username")
 
@@ -766,8 +770,10 @@ async def process_json_sync(
         include_external_source_header = legacy_value in {"1", "true", "yes", "on"}
 
     media_group_window_seconds = max(1, int(media_group_window_seconds or JSON_MEDIA_GROUP_WINDOW_SECONDS))
-    grouped_messages = group_json_messages(messages, media_group_window_seconds)
-    await _log_json_import_scan(_scan_json_import_media_groups(grouped_messages, json_dir, sender))
+    grouped_messages = await asyncio.to_thread(group_json_messages, messages, media_group_window_seconds)
+    # 文件元数据读取可能较慢，避免占用处理状态推送和停止请求的事件循环。
+    scan = await asyncio.to_thread(_scan_json_import_media_groups, grouped_messages, json_dir, sender)
+    await _log_json_import_scan(scan)
 
     for group in grouped_messages:
         if sync_state["stop_requested"]:
@@ -963,7 +969,7 @@ async def process_json_sync(
                                         raise
                                     if media_type == "sticker":
                                         thumb = str(msg.get("thumbnail") or "")
-                                        thumb_path = os.path.join(json_dir, thumb) if thumb else ""
+                                        thumb_path = str(resolve_export_path(json_dir, thumb)) if thumb else ""
                                         if _is_request_entity_too_large(exc):
                                             if _json_should_fallback_to_user(sender, clone_fallback_to_user):
                                                 await db.add_msg_log("JSON_FALLBACK", f"消息ID:{msg_id} | Bot 上传体积超限，已改用辅助账号发送")

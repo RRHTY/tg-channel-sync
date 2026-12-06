@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import platform
@@ -95,20 +94,8 @@ def parse_bundle_smoke_output(output: str, expected_version: str) -> dict[str, o
     return report
 
 
-def run_archive_smoke(
-    archive: Path,
-    build_root: Path,
-    basename: str,
-    executable_name: str,
-    expected_version: str,
-) -> str:
-    smoke_root = build_root / "smoke"
-    with zipfile.ZipFile(archive) as package:
-        package.extractall(smoke_root)
-        binary_info = package.getinfo(f"{basename}/{executable_name}")
-
-    executable = smoke_root / basename / executable_name
-    executable.chmod((binary_info.external_attr >> 16) & 0o777)
+def run_binary_smoke(executable: Path, expected_version: str) -> str:
+    # 直接运行临时构建产物，避免为启动验证再解压、复制整个发布包。
     completed = subprocess.run(
         [str(executable), "--bundle-smoke"],
         cwd=executable.parent,
@@ -134,15 +121,7 @@ def run_archive_smoke(
     return output
 
 
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def build_release(project_root: Path, output_dir: Path) -> tuple[Path, Path]:
+def build_release(project_root: Path, output_dir: Path) -> Path:
     version = (project_root / "VERSION").read_text(encoding="utf-8").strip()
     platform_tag = detect_platform_tag(sys.platform, platform.machine(), struct.calcsize("P") * 8)
     basename = artifact_basename(version, platform_tag)
@@ -154,7 +133,6 @@ def build_release(project_root: Path, output_dir: Path) -> tuple[Path, Path]:
     pyinstaller_dist = build_root / "dist"
     pyinstaller_work = build_root / "work"
     archive = output_dir / f"{basename}.zip"
-    checksum = output_dir / f"{basename}.sha256"
 
     environment = os.environ.copy()
     environment["TG_SYNC_BINARY_NAME"] = basename
@@ -174,22 +152,17 @@ def build_release(project_root: Path, output_dir: Path) -> tuple[Path, Path]:
     try:
         subprocess.run(command, cwd=project_root, env=environment, check=True)
         built_binary = pyinstaller_dist / executable_name
+        smoke_output = run_binary_smoke(built_binary, version)
         create_release_archive(built_binary, archive, basename)
         result = validate_release_archive(archive, basename, executable_name)
-        smoke_output = run_archive_smoke(archive, build_root, basename, executable_name, version)
-        digest = sha256_file(archive)
-        output_dir.mkdir(parents=True, exist_ok=True)
-        checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
     finally:
         if build_root.exists() and build_root.is_relative_to(temp_root):
             shutil.rmtree(build_root, ignore_errors=True)
 
     print(f"Archive: {archive}")
-    print(f"Checksum: {checksum}")
-    print(f"SHA-256: {digest}")
     print(f"Binary size: {result['binary_size']}")
     print(smoke_output)
-    return archive, checksum
+    return archive
 
 
 def main() -> int:

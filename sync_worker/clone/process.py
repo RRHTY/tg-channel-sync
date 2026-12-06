@@ -1257,6 +1257,8 @@ async def process_master_sync(
     hash_perturb: bool = False,
     clone_fallback_to_user: bool = True,
     target_type: str = "channel",
+    *,
+    json_data: dict | None = None,
 ):
     outcome = SyncResult()
     error = ""
@@ -1267,6 +1269,7 @@ async def process_master_sync(
                 mode, sender, source_id_raw, target_id_raw, delay, start_id, end_id,
                 json_path, force_send, json_source_username, json_media_group_window_seconds,
                 hash_perturb, clone_fallback_to_user, target_type, outcome,
+                json_data=json_data,
             )
     except asyncio.CancelledError:
         stopped = True
@@ -1291,6 +1294,7 @@ async def _run_master_sync(
     mode, sender, source_id_raw, target_id_raw, delay, start_id, end_id,
     json_path, force_send, json_source_username, json_media_group_window_seconds,
     hash_perturb, clone_fallback_to_user, target_type, outcome,
+    *, json_data=None,
 ):
     safe_delay = max(0.5, float(delay))
     if mode == "api":
@@ -1398,6 +1402,7 @@ async def _run_master_sync(
                 hash_perturb=hash_perturb,
                 target_type=target_type,
                 outcome=outcome,
+                **({"json_data": json_data} if json_data is not None else {}),
             )
 
     except asyncio.CancelledError:

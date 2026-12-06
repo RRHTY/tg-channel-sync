@@ -1,5 +1,7 @@
 """JSON 的 rich_message.blocks 入口，保留结构并沿用发送去重与结果确认。"""
-from pathlib import Path
+import re
+
+from services.export_paths import resolve_export_path
 
 from aiogram.types import FSInputFile
 import database as db
@@ -11,7 +13,7 @@ from sync_worker.runtime import (
 from .bot_api import send_rich_message
 from .content import (
     filter_rich_message, get_rich_message, rich_plain_text, rich_type_allowed,
-    rewrite_rich_links, to_input_rich_message, walk_objects, rich_has_media, MEDIA_TYPES,
+    rewrite_rich_links, to_input_rich_message, walk_objects, rich_has_media,
 )
 from .source_header import prepend_rich_source_header
 from .desktop_import import normalize_import_rich_message
@@ -23,15 +25,21 @@ from services.message_senders import sender_identity as get_sender_identity
 
 def _local_media_files(rich, json_dir):
     paths = {}
-    for obj in walk_objects(rich):
-        if obj.get("type") not in MEDIA_TYPES:
-            continue
+    # 检查实际出站形态：原生 file_id/图片尺寸数组会先转为 media，未使用的入站缩略图元数据会去掉。
+    for obj in walk_objects(to_input_rich_message(rich)):
         for key in ("media", "thumbnail"):
-            media = obj.get(key)
-            if isinstance(media, str) and not media.startswith(("https://", "http://")):
-                path = Path(json_dir) / media
+            if key not in obj or (key == "thumbnail" and obj[key] is None):
+                continue
+            media = obj[key]
+            if not isinstance(media, str) or not media:
+                raise ValueError("富消息媒体引用必须为非空字符串")
+            if not media.startswith(("https://", "http://")):
+                path = resolve_export_path(json_dir, media)
                 if path.is_file():
                     paths[media] = path
+                elif not re.fullmatch(r'[A-Za-z0-9_-]+', media):
+                    # 仅 file_id 可以直接交给 Telegram；不存在的本地路径不能转为服务端文件引用。
+                    raise ValueError('富消息本地媒体不存在，请完整导出媒体后重试')
     return paths
 
 
@@ -59,13 +67,18 @@ async def import_rich_message(msg, *, bot, source_id, target_id, chat_id, sender
         outgoing = to_input_rich_message(rich)
         # 本地导出媒体按 JSON 所在目录解析；远端 URL 与已有 file_id 原样复用。
         for obj in walk_objects(outgoing):
-            if obj.get("type") not in MEDIA_TYPES:
-                continue
             filename = obj.pop("file_name", None) if sender != "user" else obj.get("file_name")
             for key in ("media", "thumbnail"):
                 media = obj.get(key)
                 if isinstance(media, str) and media in local_files:
-                    obj[key] = str(local_files[media].resolve()) if sender == "user" else FSInputFile(local_files[media], filename=filename if key == "media" else None)
+                    obj[key] = str(local_files[media]) if sender == "user" else FSInputFile(local_files[media], filename=filename if key == "media" else None)
+                elif sender == "user" and isinstance(media, str):
+                    if key == "thumbnail":
+                        raise ValueError("辅助账号缩略图需要导出目录内的本地文件")
+                    if not media.startswith(("https://", "http://")):
+                        from pyrogram import utils
+                        # 提前转换远端 ID，避免发送层把同名的工作目录文件误当附件上传。
+                        obj[key] = utils.get_input_media_from_file_id(media).id
         reply_id = await resolve_reply_target(source_id, target_id, msg.get("reply_to_message_id"), "JSON", msg_id)
         if sender == "user":
             outgoing = await prepare_user_rich_message(user, chat_id, outgoing)
