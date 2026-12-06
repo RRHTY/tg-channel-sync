@@ -1456,8 +1456,8 @@ textarea.input-box {
 :root .filters-workspace .rule-form-actions > .btn-primary { width: 176px; min-height: 46px; }
 :root .filters-workspace .choice-card { min-height: 46px; border-color: var(--workspace-line); background: white; }
 :root .filters-workspace .choice-card:has(input:checked) { background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 36%, var(--workspace-line)); }
-:root .filters-workspace .rule-scroll { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-height: none; margin-top: 12px; }
-:root .filters-workspace .mapping-item { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: fit-content; max-width: 100%; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--primary) 34%, var(--workspace-line)); border-radius: 8px; background: color-mix(in srgb, var(--primary-soft) 36%, white); }
+:root .filters-workspace .rule-scroll { display: flex; flex-direction: column; align-items: stretch; gap: 6px; max-height: none; margin-top: 12px; padding-right: 0; }
+:root .filters-workspace .mapping-item { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; max-width: 100%; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--primary) 34%, var(--workspace-line)); border-radius: 8px; background: color-mix(in srgb, var(--primary-soft) 36%, white); }
 :root .rule-copy { min-width: 0; }
 :root .rule-kind { display: block; margin-bottom: 2px; color: var(--primary-ink); font-size: 12px; font-weight: 500; }
 :root .rule-expression { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 14px; line-height: 1.4; font-weight: 500; overflow-wrap: anywhere; }
