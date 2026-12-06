@@ -31,11 +31,12 @@ const SetupWizard = {
 
 const StatusOverview = {
   props:["appInfo","status"],
+  computed:{ modeLabel(){ return {api:'API复制', clone:'下载重传', json:'导入聊天记录', public:'公开频道同步'}[String(this.status.mode || '').toLowerCase()] || ''; } },
   methods:{ tone(v){ if(["已连接","已登录","运行中"].includes(v)) return "status-tone-positive"; if(["初始化中","连接超时","等待验证码","等待两步验证","需要登录"].includes(v)) return "status-tone-warning"; if(["启动失败","未配置"].includes(v)) return "status-tone-negative"; return "status-tone-info"; } },
   template:`<section class="status-grid" :aria-label="$t('连接与任务状态')">
     <div class="status-card" :class="tone(appInfo.bot.status)"><div class="status-label">{{ $t('机器人') }}</div><div class="status-value">{{ $t(appInfo.bot.status || '未配置') }}</div><div v-if="appInfo.bot.name" class="status-detail">{{ appInfo.bot.name }}</div></div>
     <div class="status-card" :class="tone(appInfo.user.status)"><div class="status-label">{{ $t('Telegram 账号') }}</div><div class="status-value">{{ $t(appInfo.user.status === '需要登录' ? '未登录' : (appInfo.user.status || '未配置')) }}</div><div v-if="appInfo.user.status === '需要登录'" class="status-detail"><button @click="$emit('open-settings')" class="font-semibold underline">{{ $t('前往设置登录') }}</button></div><div v-else-if="appInfo.user.name" class="status-detail">{{ appInfo.user.name }}</div></div>
-    <div class="status-card" :class="tone(status.is_syncing ? '运行中' : '空闲')"><div class="status-label">{{ $t('任务状态') }}</div><button v-if="status.is_syncing || status.result" type="button" class="status-value status-task-link" @click="$emit('open-history')">{{ $t(status.is_syncing ? '运行中' : status.result.label) }}</button><div v-else class="status-value">{{ $t('空闲') }}</div><div class="status-detail">{{ $t({api:'API复制', clone:'下载重传', json:'导入聊天记录'}[status.mode] || '') }}</div></div>
+    <div class="status-card" :class="tone(status.is_syncing ? '运行中' : '空闲')"><div class="status-label">{{ $t('任务状态') }}</div><button v-if="status.is_syncing || status.result" type="button" class="status-value status-task-link" @click="$emit('open-history')">{{ $t(status.is_syncing ? '运行中' : status.result.label) }}</button><div v-else class="status-value">{{ $t('空闲') }}</div><div class="status-detail">{{ $t(modeLabel) }}</div></div>
     <div class="status-card status-tone-neutral"><div class="status-label">{{ $t('同步进度') }}</div><div class="status-value">{{ status.current || 0 }} / {{ status.total || 0 }}</div><div class="status-detail">{{ $t('已跳过 {count} 条', { count:status.skipped || 0 }) }}</div></div>
   </section>`
 };
@@ -132,9 +133,10 @@ const ChannelMapping = {
 };
 const SyncPanel = {
   components:{ FieldGroup, SenderIdentityOptions },
-  props:["status","form","stopping","starting","userAuth","hasLastParams","connected"],
-  data(){ return { hashPerturbByMode:{ clone:null, json:null } }; },
+  props:["status","form","stopping","starting","userAuth","hasLastParams","connected","presets"],
+  data(){ return { hashPerturbByMode:{ clone:null, json:null }, presetName:'', selectedPreset:'' }; },
   computed:{
+    modeLabel(){ return {api:'API复制', clone:'下载重传', json:'导入聊天记录', public:'公开频道同步'}[String(this.status.mode || '').toLowerCase()] || ''; },
     supportsSenderOptions(){ return (this.form.mode === "json" || this.form.mode === "clone") && this.form.target_type !== "saved"; },
     supportsHashPerturb(){ return this.form.mode === "json" || this.form.mode === "clone"; },
     modeHint(){ return { api:"通过 Telegram API 复制旧消息，无需下载文件。", clone:"下载文件后重新上传，可修改图片和视频的哈希（文件指纹）。", json:"导入 Telegram 电脑版导出的聊天记录。" }[this.form.mode]; },
@@ -155,6 +157,13 @@ const SyncPanel = {
   template:`<div class="card history-workspace" id="history-sync">
     <div class="panel-heading"><div><h2 class="panel-title">{{ $t('历史同步') }}</h2></div><div class="workspace-heading-actions"><span v-if="status.is_syncing" class="field-badge">{{ $t('运行中') }}</span><button type="button" class="text-action" @click="$emit('open-logs')">{{ $t('查看日志') }}</button></div></div>
     <div v-if="!status.is_syncing" class="restore-bar"><button type="button" :title="$t('记录只保存在这个浏览器中')" :disabled="starting || !hasLastParams" @click="$emit('restore')" class="text-action">{{ $t('沿用上次填写内容') }}</button><button type="button" :disabled="starting || !hasLastParams" @click="$emit('forget')" class="text-action">{{ $t('清除记录') }}</button></div>
+    <details class="compact-details preset-panel"><summary>{{ $t('任务预设') }}</summary>
+      <fieldset class="form-surface" :disabled="status.is_syncing || starting">
+        <p class="field-hint">{{ $t('保存常用任务参数；同名保存会更新预设。预设只保存在当前浏览器，填入后手动开始。') }}</p>
+        <div class="preset-row"><field-group label="预设名称"><input v-model.trim="presetName" maxlength="60" class="input-box"></field-group><button type="button" class="btn-secondary" :disabled="!presetName" @click="$emit('save-preset', presetName)">{{ $t('保存当前参数') }}</button></div>
+        <div class="preset-row"><field-group label="已保存预设"><select v-model="selectedPreset" @change="presetName = selectedPreset" class="input-box"><option value="">{{ $t('选择预设') }}</option><option v-for="preset in presets" :key="preset.name" :value="preset.name">{{ preset.name }}</option></select></field-group><button type="button" class="btn-secondary" :disabled="!selectedPreset || !(presets || []).some(p => p.name === selectedPreset)" @click="$emit('load-preset', selectedPreset)">{{ $t('填入预设') }}</button><button type="button" class="delete-action" :disabled="!selectedPreset || !(presets || []).some(p => p.name === selectedPreset)" @click="$emit('delete-preset', selectedPreset); selectedPreset = ''; presetName = ''">{{ $t('删除预设') }}</button></div>
+      </fieldset>
+    </details>
     <fieldset class="form-surface" :disabled="status.is_syncing || starting" :class="{ 'opacity-50': status.is_syncing || starting }">
       <div class="mode-switch" :aria-label="$t('同步模式')"><button type="button" @click="selectMode('json')" class="mode-button" :class="{ 'mode-button-active': form.mode === 'json' }">{{ $t('JSON 导入') }}</button><button type="button" @click="selectMode('api')" class="mode-button" :class="{ 'mode-button-active': form.mode === 'api' }">{{ $t('API复制') }}</button><button type="button" @click="selectMode('clone')" class="mode-button" :class="{ 'mode-button-active': form.mode === 'clone' }">{{ $t('下载重传') }}</button></div>
       <p class="field-hint">{{ $t(modeHint) }}</p>
@@ -171,7 +180,7 @@ const SyncPanel = {
         <label class="choice-card"><input type="checkbox" v-model="form.force_send" true-value="1" false-value="0"><span><span class="choice-title">{{ $t('重新发送已同步的消息') }}</span><span class="choice-description">{{ $t('会产生重复消息') }}</span></span></label>
       </div></div>
     </fieldset>
-<div class="sync-action-row">    <div v-if="status.is_syncing || status.result" class="progress-shell"><template v-if="status.is_syncing"><div class="sync-progress-meta mb-2 flex justify-between text-xs font-semibold"><span>{{ $t({api:'API复制', clone:'下载重传', json:'导入聊天记录'}[status.mode]) }}</span><span>{{ status.current }} / {{ status.total }}</span></div><div class="sync-progress-track mb-3"><div class="sync-progress-value" :style="{ width: (status.total > 0 ? status.current / status.total * 100 : 0) + '%' }"></div></div><p class="break-all text-xs text-slate-500">{{ status.current_text ? status.current_text : $t('已跳过 {count} 条', { count:status.skipped || 0 }) }}</p></template><div v-else-if="status.result" role="status" class="text-sm"><p>{{ $t('{result} · 成功 {sent} · 跳过 {skipped} · 失败 {failed}', { result:$t(status.result.label), sent:status.result.sent, skipped:status.result.skipped, failed:status.result.failed }) }}</p><p v-if="status.result.unmapped" class="text-amber-700">{{ $t('{count} 条无法确认是否发送成功；再次运行可能重复发送。', { count:status.result.unmapped }) }}</p><p v-if="status.result.failed_batches" class="text-amber-700">{{ $t('{count} 批消息读取失败，详见日志。', { count:status.result.failed_batches }) }}</p><p v-if="status.result.error" class="break-all text-red-600">{{ $tm(status.result.error) }}</p></div><div v-else class="flex min-h-[56px] items-center text-xs text-slate-400">{{ $t('等待任务') }}</div></div>
+<div class="sync-action-row">    <div v-if="status.is_syncing || status.result" class="progress-shell"><template v-if="status.is_syncing"><div class="sync-progress-meta mb-2 flex justify-between text-xs font-semibold"><span>{{ $t(modeLabel) }}</span><span>{{ status.current }} / {{ status.total }}</span></div><div class="sync-progress-track mb-3"><div class="sync-progress-value" :style="{ width: (status.total > 0 ? status.current / status.total * 100 : 0) + '%' }"></div></div><p class="break-all text-xs text-slate-500">{{ status.current_text ? status.current_text : $t('已跳过 {count} 条', { count:status.skipped || 0 }) }}</p></template><div v-else-if="status.result" role="status" class="text-sm"><p>{{ $t('{result} · 成功 {sent} · 跳过 {skipped} · 失败 {failed}', { result:$t(status.result.label), sent:status.result.sent, skipped:status.result.skipped, failed:status.result.failed }) }}</p><p v-if="status.result.unmapped" class="text-amber-700">{{ $t('{count} 条无法确认是否发送成功；再次运行可能重复发送。', { count:status.result.unmapped }) }}</p><p v-if="status.result.failed_batches" class="text-amber-700">{{ $t('{count} 批消息读取失败，详见日志。', { count:status.result.failed_batches }) }}</p><p v-if="status.result.error" class="break-all text-red-600">{{ $tm(status.result.error) }}</p></div><div v-else class="flex min-h-[56px] items-center text-xs text-slate-400">{{ $t('等待任务') }}</div></div>
 <div class="sync-submit">    <button v-if="!status.is_syncing" type="button" :disabled="starting || !connected" @click="$emit('start', form)" class="btn-primary">{{ $t(starting ? '启动中…' : (!connected ? '等待连接恢复' : '开始同步')) }}</button><button v-else-if="stopping" type="button" class="btn-primary !bg-red-600">{{ $t('正在停止') }}<span class="dot-anim"></span></button><button v-else type="button" :disabled="!connected" @click="$emit('stop')" class="btn-primary !bg-red-600">{{ $t('停止同步') }}</button>
 </div></div>  </div>`
 };
@@ -199,16 +208,44 @@ const LogViewer = {
 };
 
 const GlobalFilters = {
-  props:["settings","rules","newRule","saving"],
+  props:["settings","rules","newRule","saving","updateRule","moveRule"],
   components:{ FieldGroup },
-  data(){ return { previewText:"", previewFile:"", previewResult:null, previewBusy:false, previewVersion:0, typeLabels:{ sync_text:"文本", sync_photo:"图片", sync_video:"视频", sync_document:"文件", sync_audio:"音频", sync_voice:"语音", sync_sticker:"贴纸", sync_gif:"动图" } }; },
+  data(){ return { editingId:null, previewText:"", previewFile:"", previewResult:null, previewBusy:false, previewVersion:0, typeLabels:{ sync_text:"文本", sync_photo:"图片", sync_video:"视频", sync_document:"文件", sync_audio:"音频", sync_voice:"语音", sync_sticker:"贴纸", sync_gif:"动图" } }; },
   computed:{ ruleCount(){ return (this.rules || []).length; } },
   watch:{
     newRule:{ deep:true, handler(){ this.invalidatePreview(); } },
+    rules:{ deep:true, handler(){ this.invalidatePreview(); if(this.editingId && !this.rules.some(rule => rule.id === this.editingId)) this.cancelEdit(); } },
     previewText(){ this.invalidatePreview(); },
     previewFile(){ this.invalidatePreview(); }
   },
   methods:{
+    edit(rule){
+      if(this.saving) return;
+      this.editingId = rule.id;
+      Object.assign(this.newRule, {rule_type:['drop','skip_media'].includes(rule.rule_type) ? 'drop' : 'replace', pattern:rule.pattern, replacement:rule.replacement || '', is_case_sensitive:rule.is_case_sensitive});
+      this.$nextTick?.(() => this.$el.querySelector('.filter-form input')?.focus());
+    },
+    cancelEdit(){
+      this.editingId = null;
+      Object.assign(this.newRule, {pattern:'', replacement:''});
+    },
+    async saveRule(){
+      if(this.saving) return;
+      if(this.editingId){
+        if(await this.updateRule(this.editingId, {...this.newRule})) this.cancelEdit();
+      } else this.$emit('add-rule', this.newRule);
+    },
+    async previewChain(){
+      const version = this.previewVersion;
+      this.previewBusy = true;
+      try {
+        const api = window.TgcsApi;
+        const result = api.ensureSuccess(await api.postJson('/api/filter_rules/preview_chain', {text:this.previewText, file_name:this.previewFile}), '预览失败');
+        if(version === this.previewVersion) this.previewResult = result;
+      } catch(error) {
+        if(version === this.previewVersion) this.previewResult = {error:window.TgcsApi.getErrorMessage(error, '预览失败')};
+      } finally { this.previewBusy = false; }
+    },
     invalidatePreview(){ this.previewVersion++; this.previewResult = null; },
     async preview(){
       const version = this.previewVersion;
@@ -236,19 +273,29 @@ const GlobalFilters = {
         <field-group label="正则表达式"><input v-model="newRule.pattern" maxlength="1000" type="text" :placeholder="$t('例如：广告|推广')" class="input-box font-mono"></field-group>
         <field-group v-if="newRule.rule_type === 'replace'" label="替换内容" hint="留空则删除匹配到的文字"><input v-model="newRule.replacement" maxlength="1000" type="text" class="input-box"></field-group>
         <label class="identity-option text-xs text-slate-600"><input type="checkbox" v-model="newRule.is_case_sensitive" :true-value="1" :false-value="0">{{ $t('区分大小写') }}</label>
-        <button @click="$emit('add-rule', newRule)" :disabled="saving || !newRule.pattern" class="btn-primary">{{ $t(saving ? '保存中…' : '添加规则') }}</button>
+        <div class="rule-form-actions"><button @click="saveRule" :disabled="saving || !newRule.pattern" class="btn-primary">{{ $t(saving ? '保存中…' : (editingId ? '保存规则' : '添加规则')) }}</button><button v-if="editingId" type="button" class="btn-secondary" @click="cancelEdit">{{ $t('取消编辑') }}</button></div>
       </fieldset>
       <details class="compact-details mb-4"><summary>{{ $t('试一下这条规则') }}</summary><div class="form-surface">
         <p class="field-hint">{{ $t('只测试上方这条规则，不会保存或发送消息。带格式的文字按 HTML 匹配。') }}</p>
         <textarea v-model="previewText" maxlength="4000" rows="3" :aria-label="$t('预览文本')" :placeholder="$t('粘贴一段示例文本…')" class="input-box"></textarea>
         <input v-model="previewFile" maxlength="255" :aria-label="$t('预览文件名')" :placeholder="$t('文件名（可选，例如 video.mp4）')" class="input-box">
         <button type="button" @click="preview" :disabled="previewBusy || !newRule.pattern" class="btn-secondary">{{ $t(previewBusy ? '预览中…' : '查看结果') }}</button>
+        <button type="button" @click="previewChain" :disabled="previewBusy || saving" class="btn-secondary">{{ $t('测试全部已保存规则') }}</button>
+        <p class="field-hint">{{ $t('全部规则按列表顺序执行，忽略已停用规则和未保存的修改。') }}</p>
         <div v-if="previewResult" class="preview-result" role="status">
           <p v-if="previewResult.error" class="text-red-600">{{ $tm(previewResult.error) }}</p>
-          <template v-else><p>{{ $t(previewResult.dropped ? '这条消息会被跳过；同一相册也会一起跳过' : (previewResult.matched ? '替换后的内容' : '没有匹配到，内容不变')) }}</p><pre v-if="!previewResult.dropped">{{ previewResult.text || $t('（空文本）') }}</pre></template>
+          <template v-else>
+            <p v-if="previewResult.matched_rule_ids">{{ $t('命中规则：{ids}', {ids:previewResult.matched_rule_ids.join(', ') || '—'}) }}</p>
+            <p v-if="previewResult.dropped_rule_id">{{ $t('被规则 #{id} 屏蔽', {id:previewResult.dropped_rule_id}) }}</p>
+            <p>{{ $t(previewResult.dropped ? '这条消息会被跳过；同一相册也会一起跳过' : (previewResult.matched ? '替换后的内容' : '没有匹配到，内容不变')) }}</p>
+            <pre v-if="!previewResult.dropped || previewResult.matched_rule_ids">{{ previewResult.text || $t('（空文本）') }}</pre>
+          </template>
         </div>
       </div></details>
-<ul class="rule-scroll"><li v-for="rule in rules" :key="rule.id" class="mapping-item"><div class="rule-copy"><span class="rule-kind">{{ $t(['drop','skip_media'].includes(rule.rule_type) ? '屏蔽消息' : '替换文本') }}</span><div class="rule-expression"><span>{{ rule.pattern }}</span><template v-if="['replace','replace_text'].includes(rule.rule_type)"><span class="rule-arrow" aria-hidden="true">→</span><span class="rule-replacement">{{ rule.replacement || $t('(删除)') }}</span></template></div></div><button @click="$emit('del-rule', rule.id)" class="delete-action">{{ $t('删除') }}</button></li><li v-if="!(rules || []).length" class="empty-state">{{ $t('暂无规则') }}</li></ul>
+<ul class="rule-scroll"><li v-for="(rule, index) in rules" :key="rule.id" class="mapping-item rule-item" :class="{'rule-disabled':!rule.enabled}">
+  <div class="rule-copy"><span class="rule-kind">#{{ rule.id }} · {{ $t(['drop','skip_media'].includes(rule.rule_type) ? '屏蔽消息' : '替换文本') }} · {{ $t(rule.enabled ? '已启用' : '已停用') }}</span><div class="rule-expression"><span>{{ rule.pattern }}</span><template v-if="['replace','replace_text'].includes(rule.rule_type)"><span class="rule-arrow" aria-hidden="true">→</span><span class="rule-replacement">{{ rule.replacement || $t('(删除)') }}</span></template></div></div>
+  <div class="rule-actions"><button type="button" class="btn-secondary" :disabled="saving" @click="edit(rule)">{{ $t('编辑') }}</button><button type="button" class="btn-secondary" :disabled="saving" :aria-pressed="rule.enabled" @click="updateRule(rule.id, {enabled:!rule.enabled})">{{ $t(rule.enabled ? '停用' : '启用') }}</button><button type="button" class="btn-secondary" :disabled="saving || index === 0" @click="moveRule(rule.id, 'up')">{{ $t('上移') }}</button><button type="button" class="btn-secondary" :disabled="saving || index === rules.length - 1" @click="moveRule(rule.id, 'down')">{{ $t('下移') }}</button><button type="button" :disabled="saving" @click="$emit('del-rule', rule.id)" class="delete-action">{{ $t('删除') }}</button></div>
+</li><li v-if="!(rules || []).length" class="empty-state">{{ $t('暂无规则') }}</li></ul>
     </div>
   </div>`
 };
@@ -596,7 +643,7 @@ const SettingsPanel = {
 
 const app = createApp({
   components:{ SetupWizard, StatusOverview, ChannelMapping, SyncPanel, LogViewer, SettingsPanel, GlobalFilters, ToastBanner, LanguageMenu },
-  data(){ return { syncStarting:false, bootstrapReady:false, connectionState:"connecting", lastStatusAt:0, connectionTimer:null, lastSyncParams:null, currentView:"home", workspaceSection:["history","automatic","filters","logs"].includes(window.location?.hash?.slice(1)) ? window.location.hash.slice(1) : "history", workspaceLogsOpened:false, appInfo:{ bot:{}, user:{} }, mappings:{ mappings:[], grouped_mappings:[] }, filterRules:[], filterSaving:false, newFilter:{ rule_type:"replace", pattern:"", replacement:"", is_case_sensitive:0 }, settings:{ sync_text:"1", sync_photo:"1", sync_video:"1", sync_document:"1", sync_audio:"1", sync_voice:"1", sync_sticker:"1", sync_gif:"1" }, configForm:{ telegram:{ bot_token:"", extra_bot_tokens:"", api_id:"", api_hash:"", bot_api_base_url:"" }, proxy:{ enabled:false, host:"127.0.0.1", port:7897, username:"", password:"" }, server:{ host:"127.0.0.1", port:8011, auto_open_browser:true }, sync:{ default_delay:5, force_send:false, add_external_source_header:false, system_log_retention_limit:1000, message_log_retention_limit:5000, bot_upload_max_mb:50, bot_rate_limit_enabled:false, bot_rate_limit_gb:10, bot_rate_limit_window_hours:24, bot_rate_limit_cooldown_minutes:300, realtime_sender:"bot", realtime_fallback_to_user:true, realtime_hash_perturb:false }, app:{ portable_mode:true, log_level:"INFO", debug_terminal_logs:false, theme:"clover", page_layout:"single" } }, setupStatus:{ needs_setup:false }, syncForm:{ mode:"api", sender:"bot", source_id:"", target_id:"", start_id:"", end_id:"", json_path:"", json_source_username:"", json_media_group_window_seconds:3, delay:5, force_send:"0", hash_perturb:"0", clone_fallback_to_user:"1", target_type:"channel" }, syncStatus:{ is_syncing:false, mode:"", total:0, current:0, skipped:0 }, userAuthRevision:0, userAuth:{ status:"initializing", status_label:"正在连接", awaiting_code:false, awaiting_password:false, phone_number:"", password_hint:"", send_code_cooldown:0 }, versionInfo:{ status:"idle", current_version:"", latest_version:"", up_to_date:false, url:"https://github.com/RRHTY/tg-channel-sync" }, sendCodeCooldown:0, sendCodeTimer:null, authSubmitting:false, stopping:false, serverAction:"", restartPolling:null, sysLogs:[], msgLogs:[], sseConnection:null, configSaving:false, notice:{ message:"", type:"info" }, noticeTimer:null }; },
+  data(){ return { syncStarting:false, bootstrapReady:false, connectionState:"connecting", lastStatusAt:0, connectionTimer:null, lastSyncParams:null, syncPresets:[], currentView:"home", workspaceSection:["history","automatic","filters","logs"].includes(window.location?.hash?.slice(1)) ? window.location.hash.slice(1) : "history", workspaceLogsOpened:false, appInfo:{ bot:{}, user:{} }, mappings:{ mappings:[], grouped_mappings:[] }, filterRules:[], filterSaving:false, newFilter:{ rule_type:"replace", pattern:"", replacement:"", is_case_sensitive:0 }, settings:{ sync_text:"1", sync_photo:"1", sync_video:"1", sync_document:"1", sync_audio:"1", sync_voice:"1", sync_sticker:"1", sync_gif:"1" }, configForm:{ telegram:{ bot_token:"", extra_bot_tokens:"", api_id:"", api_hash:"", bot_api_base_url:"" }, proxy:{ enabled:false, host:"127.0.0.1", port:7897, username:"", password:"" }, server:{ host:"127.0.0.1", port:8011, auto_open_browser:true }, sync:{ default_delay:5, force_send:false, add_external_source_header:false, system_log_retention_limit:1000, message_log_retention_limit:5000, bot_upload_max_mb:50, bot_rate_limit_enabled:false, bot_rate_limit_gb:10, bot_rate_limit_window_hours:24, bot_rate_limit_cooldown_minutes:300, realtime_sender:"bot", realtime_fallback_to_user:true, realtime_hash_perturb:false }, app:{ portable_mode:true, log_level:"INFO", debug_terminal_logs:false, theme:"clover", page_layout:"single" } }, setupStatus:{ needs_setup:false }, syncForm:{ mode:"api", sender:"bot", source_id:"", target_id:"", start_id:"", end_id:"", json_path:"", json_source_username:"", json_media_group_window_seconds:3, delay:5, force_send:"0", hash_perturb:"0", clone_fallback_to_user:"1", target_type:"channel" }, syncStatus:{ is_syncing:false, mode:"", total:0, current:0, skipped:0 }, userAuthRevision:0, userAuth:{ status:"initializing", status_label:"正在连接", awaiting_code:false, awaiting_password:false, phone_number:"", password_hint:"", send_code_cooldown:0 }, versionInfo:{ status:"idle", current_version:"", latest_version:"", up_to_date:false, url:"https://github.com/RRHTY/tg-channel-sync" }, sendCodeCooldown:0, sendCodeTimer:null, authSubmitting:false, stopping:false, serverAction:"", restartPolling:null, sysLogs:[], msgLogs:[], sseConnection:null, configSaving:false, notice:{ message:"", type:"info" }, noticeTimer:null }; },
   computed:{
     isSinglePage(){ return this.configForm.app.page_layout !== "sidebar"; },
   },

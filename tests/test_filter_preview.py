@@ -25,5 +25,9 @@ class FilterPreviewTests(unittest.TestCase):
         # Both the save and preview entrypoints call this validator.
         pattern = '(?:(?:a?){100000}){100000}'
         validate_filter_rule('replace', pattern, 'x', 0)
+        result = preview_filter_rule('replace', pattern, 'x', 0, '', '', timeout=2)
+        self.assertFalse(result['matched'])
+        self.assertEqual(result['text'], '')
+        # Drop rules still evaluate empty text, unlike replacements.
         with self.assertRaisesRegex(ValueError, '超时'):
-            preview_filter_rule('replace', pattern, 'x', 0, '', '', timeout=2)
+            preview_filter_rule('drop', pattern, '', 0, '', '', timeout=2)

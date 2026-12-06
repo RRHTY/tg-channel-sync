@@ -214,14 +214,30 @@ const LogPanel = {
   components: { AppCard },
   props: ["title", "description", "logs", "kind", "panelId"],
   emits: ["clear", "export"],
+  data(){ return {query:'', level:'all', copiedId:null, copyError:false}; },
+  computed:{
+    filteredLogs(){
+      const query = this.query.trim().toLocaleLowerCase();
+      return (this.logs || []).filter(log =>
+        (this.level === 'all' || this.levelClass(this.label(log)) === 'log-level-' + this.level) &&
+        (!query || `${log.time} ${this.label(log)} ${this.body(log)}`.toLocaleLowerCase().includes(query)));
+    },
+  },
   methods: {
+    async copyLog(log){
+      this.copyError = false;
+      try {
+        await navigator.clipboard.writeText(`[${log.time}] [${this.label(log)}] ${this.body(log)}`);
+        this.copiedId = log.id;
+      } catch (_) { this.copyError = true; }
+    },
     levelClass(value) {
       const text = String(value || "");
-      if (text === "ERROR" || text.includes("ERROR") || text.includes("DROP")) return "log-level-error";
-      if (text === "WARNING" || text.includes("WARN") || text.includes("FALLBACK")) return "log-level-warning";
+      if (text.includes("ERROR") || text.includes("FAIL")) return "log-level-error";
+      if (text.includes("WARN") || text.includes("FALLBACK") || text.includes('UNMAPPED') || text.includes('UNCONFIRMED')) return "log-level-warning";
       if (text === "SUCCESS" || text.includes("SEND") || text.includes("MAP")) return "log-level-success";
       if (text === "HASH_PERTURB_SKIP") return "log-level-info";
-      if (text.includes("SKIP")) return "log-level-skip";
+      if (text.includes("SKIP") || text.includes('DROP')) return "log-level-skip";
       if (text.includes("REWRITE")) return "log-level-rewrite";
       return "log-level-info";
     },
@@ -250,17 +266,21 @@ const LogPanel = {
         <button @click="$emit('clear')" class="delete-action">{{ $t('清理') }}</button>
       </div>
     </div>
+    <div class="log-filters"><label class="log-search"><span>{{ $t('搜索日志') }}</span><input v-model.trim="query" type="search" class="input-box" :placeholder="$t('关键词、频道或消息 ID')"></label><label><span>{{ $t('日志级别') }}</span><select v-model="level" class="input-box"><option value="all">{{ $t('全部') }}</option><option value="error">{{ $t('错误') }}</option><option value="warning">{{ $t('警告') }}</option></select></label><span class="field-hint">{{ $t('显示 {shown} / {total} 条', {shown:filteredLogs.length, total:(logs || []).length}) }}</span></div>
+    <p class="field-hint">{{ $t('搜索当前页面的近期日志；导出仍包含全部保留记录。') }}</p>
+    <p v-if="copyError" class="inline-warning" role="status">{{ $t('复制失败，请手动选择文本') }}</p>
+    <span class="sr-only" role="status">{{ copiedId === null ? '' : $t('已复制') }}</span>
     <div :id="panelId" class="log-panel">
-      <div v-for="log in logs" :key="log.id" class="border-b border-slate-800 pb-2 text-slate-200">
+      <div v-for="log in filteredLogs" :key="log.id" class="border-b border-slate-800 pb-2 text-slate-200">
         <div class="grid grid-cols-[150px_minmax(0,1fr)] items-start gap-3">
           <div class="shrink-0 space-y-1">
             <div class="text-[11px] leading-tight text-slate-500">[{{ log.time }}]</div>
             <div :class="levelClass(label(log))" class="inline-block rounded border px-1.5 py-0.5 text-[10px] leading-none font-semibold">[{{ label(log) }}]</div>
           </div>
-          <div class="min-w-0 break-all text-slate-200">{{ body(log) }}</div>
+          <div class="min-w-0 break-all text-slate-200">{{ body(log) }}<button type="button" class="log-copy" @click="copyLog(log)">{{ $t(copiedId === log.id ? '已复制' : '复制') }}</button></div>
         </div>
       </div>
-      <div v-if="!(logs || []).length" class="text-slate-500">{{ $t('暂无日志') }}</div>
+      <div v-if="!filteredLogs.length" class="text-slate-500">{{ $t((logs || []).length ? '没有匹配的日志' : '暂无日志') }}</div>
     </div>
   </app-card>`,
 };

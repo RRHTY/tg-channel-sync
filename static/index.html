@@ -14,9 +14,9 @@
     </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
-    <script src="/static/locales/en.js?v=1"></script>
+    <script src="/static/locales/en.js?v=2"></script>
     <script src="/static/i18n.js?v=1"></script>
-    <link rel="stylesheet" href="/static/app.css?v=9">
+    <link rel="stylesheet" href="/static/app.css?v=10">
 </head>
 <body class="text-gray-800 font-sans">
 <div id="app" class="app-shell">
@@ -89,13 +89,13 @@
             </nav>
             <main class="workspace-body">
                 <section id="workspace-history" class="workspace-pane" v-show="isSinglePage || workspaceSection === 'history'" :aria-label="$t('历史同步')">
-                    <sync-panel :connected="connectionState === 'connected'" :has-last-params="!!lastSyncParams" @restore="restoreLastSyncParams" @forget="clearLastSyncParams" :user-auth="userAuth" @open-settings="openSettings" @open-logs="selectWorkspace('logs')" :status="syncStatus" :form="syncForm" :stopping="stopping" :starting="syncStarting" @start="startSync" @stop="stopSync"></sync-panel>
+                    <sync-panel :presets="syncPresets" @save-preset="saveSyncPreset" @load-preset="loadSyncPreset" @delete-preset="deleteSyncPreset" :connected="connectionState === 'connected'" :has-last-params="!!lastSyncParams" @restore="restoreLastSyncParams" @forget="clearLastSyncParams" :user-auth="userAuth" @open-settings="openSettings" @open-logs="selectWorkspace('logs')" :status="syncStatus" :form="syncForm" :stopping="stopping" :starting="syncStarting" @start="startSync" @stop="stopSync"></sync-panel>
                 </section>
                 <section id="workspace-automatic" class="workspace-pane" v-show="isSinglePage || workspaceSection === 'automatic'" :aria-label="$t('自动同步')">
                     <channel-mapping :mappings="mappings" :save-mapping="addMapping" :update-mapping="updateMapping" @use="useMapping" @del="deleteMapping" @log-error="showAppError"></channel-mapping>
                 </section>
                 <section id="workspace-filters" class="workspace-pane" v-show="isSinglePage || workspaceSection === 'filters'" :aria-label="$t('内容过滤')">
-                    <global-filters :settings="settings" :rules="filterRules" :new-rule="newFilter" :saving="filterSaving" @save-settings="saveGlobalSettings" @add-rule="addFilter" @del-rule="deleteFilter"></global-filters>
+                    <global-filters :update-rule="updateFilter" :move-rule="moveFilter" :settings="settings" :rules="filterRules" :new-rule="newFilter" :saving="filterSaving" @save-settings="saveGlobalSettings" @add-rule="addFilter" @del-rule="deleteFilter"></global-filters>
                 </section>
                 <section id="workspace-logs" class="workspace-pane" v-show="isSinglePage || workspaceSection === 'logs'" :aria-label="$t('运行日志')">
                     <log-viewer :sys-logs="sysLogs" :msg-logs="msgLogs" @clear-sys-logs="clearSystemLogs" @clear-msg-logs="clearMessageLogs" @export-sys-logs="exportSystemLogs" @export-msg-logs="exportMessageLogs"></log-viewer>
@@ -112,9 +112,9 @@
         <span>{{ versionInfo.current_version || 'unknown' }}</span>
     </footer>
 </div>
-<script src="/static/ui-components.js?v=8"></script>
+<script src="/static/ui-components.js?v=9"></script>
 <script src="/static/api-client.js"></script>
-<script src="/static/app-methods.js?v=11"></script>
-<script src="/static/app.js?v=11"></script>
+<script src="/static/app-methods.js?v=12"></script>
+<script src="/static/app.js?v=12"></script>
 </body>
 </html>

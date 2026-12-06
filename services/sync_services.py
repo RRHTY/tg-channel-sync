@@ -5,8 +5,23 @@ import hashlib
 import re
 import time
 from collections.abc import Awaitable, Callable
+from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import database as db
+
+_task_link_contexts = ContextVar('task_link_contexts', default=None)
+_realtime_link_contexts = OrderedDict()
+
+
+@contextmanager
+def link_rewrite_session():
+    token = _task_link_contexts.set({})
+    try:
+        yield
+    finally:
+        _task_link_contexts.reset(token)
 
 
 MESSAGE_LINK_RE = re.compile(r"https?://t\.me/(?:c/)?[^/\s]+/\d+")
@@ -229,18 +244,33 @@ async def build_link_rewrite_context(bot, source_id, target_id, source_username_
     if is_saved_messages_target(None, target_id):
         return None
 
+    task_cache = _task_link_contexts.get()
+    cache = task_cache if task_cache is not None else _realtime_link_contexts
+    key = (id(bot), source_id, target_id, source_username_override)
+    cached = cache.get(key)
+    if cached and (task_cache is not None or time.monotonic() < cached[0]):
+        return cached[2]
+
     context = {"source_id": source_id, "target_id": target_id}
+    fetched = True
     try:
         source_chat = await bot.get_chat(source_id) if source_id != 0 else None
         target_chat = await bot.get_chat(target_id)
     except Exception:
         source_chat = None
         target_chat = None
+        fetched = False
 
     source_username = source_username_override or (getattr(source_chat, "username", None) if source_chat else None)
     target_username = getattr(target_chat, "username", None) if target_chat else None
     context["source_username"] = str(source_username).lstrip("@") if source_username else None
     context["target_username"] = str(target_username).lstrip("@") if target_username else None
+    if fetched:
+        cache[key] = (time.monotonic() + 300, bot, context)
+        if task_cache is None:
+            cache.move_to_end(key)
+            while len(cache) > 256:
+                cache.popitem(last=False)
     return context
 
 

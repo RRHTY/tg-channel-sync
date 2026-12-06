@@ -28,7 +28,7 @@ from server_runtime import launch_browser_when_ready, resolve_server_config, reu
 from services.channel_mapping_sources import resolve_mapping_source
 from services.logging_config import configure_terminal_logging
 from services.sync_validation import load_json_export, validate_sync_request
-from services.filter_rules import preview_filter_rule
+from services.filter_rules import preview_filter_rule, preview_filter_chain
 from services.sync_services import (
     SAVED_MESSAGES_TARGET_ID,
     format_channel_check_error,
@@ -494,8 +494,8 @@ async def switch_user_account():
 async def sse_stream(request: Request):
     async def event_generator():
         last_sys_id, last_msg_id = 0, 0
-        sys_logs = await db.get_sys_logs_after(0)
-        msg_logs = await db.get_msg_logs_after(0)
+        sys_logs = await db.get_recent_sys_logs(limit=1)
+        msg_logs = await db.get_recent_msg_logs(limit=1)
         if sys_logs:
             last_sys_id = sys_logs[0][0]
         if msg_logs:
@@ -508,22 +508,22 @@ async def sse_stream(request: Request):
                 payload = {"status": sync_state, "app_info": app_info_cache}
                 new_sys = await db.get_sys_logs_after(last_sys_id)
                 if new_sys:
-                    last_sys_id = new_sys[0][0]
+                    last_sys_id = new_sys[-1][0]
                     payload["sys_logs"] = [
                         {"id": row[0], "time": row[1], "level": row[2], "msg": row[3]}
-                        for row in reversed(new_sys)
+                        for row in new_sys
                     ]
                 new_msg = await db.get_msg_logs_after(last_msg_id)
                 if new_msg:
-                    last_msg_id = new_msg[0][0]
+                    last_msg_id = new_msg[-1][0]
                     payload["msg_logs"] = [
                         {"id": row[0], "time": row[1], "action": row[2], "detail": row[3]}
-                        for row in reversed(new_msg)
+                        for row in new_msg
                     ]
 
                 payload["user_auth"] = await get_user_auth_status()
                 yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-                await asyncio.sleep(1)
+                await asyncio.sleep(0 if len(new_sys) == 50 or len(new_msg) == 50 else 1)
         except asyncio.CancelledError:
             pass
 
@@ -763,6 +763,8 @@ async def get_filter_rules():
             "pattern": row[2],
             "replacement": row[3],
             "is_case_sensitive": row[4],
+            "enabled": bool(row[5]),
+            "position": row[6],
         }
         for row in await db.get_all_filter_rules()
     ]
@@ -790,6 +792,50 @@ class FilterPreview(BaseModel):
     is_case_sensitive: int = 0
     text: str = Field(default="", max_length=4000)
     file_name: str = Field(default="", max_length=255)
+
+
+class FilterRuleUpdate(BaseModel):
+    rule_type: str | None = None
+    pattern: str | None = None
+    replacement: str | None = None
+    is_case_sensitive: int | None = None
+    enabled: bool | None = None
+
+
+@app.patch('/api/filter_rules/{rule_id}')
+async def update_filter_rule(rule_id: int, payload: FilterRuleUpdate):
+    try:
+        await db.update_filter_rule(rule_id, **payload.model_dump(exclude_none=True))
+    except ValueError as exc:
+        return {'status': 'error', 'message': str(exc)}
+    return {'status': 'success', 'message': '过滤规则已更新'}
+
+
+class FilterRuleMove(BaseModel):
+    direction: Literal['up', 'down']
+
+
+@app.post('/api/filter_rules/{rule_id}/move')
+async def move_filter_rule(rule_id: int, payload: FilterRuleMove):
+    try:
+        await db.move_filter_rule(rule_id, payload.direction)
+    except ValueError as exc:
+        return {'status': 'error', 'message': str(exc)}
+    return {'status': 'success'}
+
+
+class FilterChainPreview(BaseModel):
+    text: str = Field(default='', max_length=4000)
+    file_name: str = Field(default='', max_length=255)
+
+
+@app.post('/api/filter_rules/preview_chain')
+async def preview_filter_chain_route(payload: FilterChainPreview):
+    try:
+        rules = await db.get_all_filter_rules()
+        return await asyncio.to_thread(preview_filter_chain, rules, payload.text, payload.file_name)
+    except ValueError as exc:
+        return {'status': 'error', 'message': str(exc)}
 
 
 @app.post("/api/filter_rules/preview")

@@ -15,6 +15,7 @@ from services.sync_services import (
     SAVED_MESSAGES_TARGET_ID,
     SyncNetworkRetryExhaustedError,
     build_link_rewrite_context,
+    link_rewrite_session,
     create_progress_callback,
     execute_with_network_retry,
     format_channel_check_error,
@@ -1251,11 +1252,12 @@ async def process_master_sync(
     error = ""
     stopped = False
     try:
-        await _run_master_sync(
-            mode, sender, source_id_raw, target_id_raw, delay, start_id, end_id,
-            json_path, force_send, json_source_username, json_media_group_window_seconds,
-            hash_perturb, clone_fallback_to_user, target_type, outcome,
-        )
+        with link_rewrite_session():
+            await _run_master_sync(
+                mode, sender, source_id_raw, target_id_raw, delay, start_id, end_id,
+                json_path, force_send, json_source_username, json_media_group_window_seconds,
+                hash_perturb, clone_fallback_to_user, target_type, outcome,
+            )
     except asyncio.CancelledError:
         stopped = True
     except Exception as exc:

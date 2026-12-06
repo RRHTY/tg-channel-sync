@@ -1566,3 +1566,23 @@ textarea.input-box {
 .language-menu-popover button[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary-ink); }
 .status-value { white-space: normal; overflow-wrap: anywhere; }
 .status-detail { white-space: normal; overflow-wrap: anywhere; }
+
+.rule-form-actions, .rule-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.rule-form-actions { justify-content: flex-end; }
+:root .filters-workspace .rule-item { flex-wrap: wrap; }
+.rule-item .rule-copy { flex: 1 1 240px; min-width: 0; }
+.rule-actions button { min-height: 44px; padding: 8px 12px; }
+:root .filters-workspace .rule-disabled { border-style: dashed; background: #f8fafc; }
+.preset-panel { margin-bottom: 16px; }
+.preset-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; }
+.preset-row .field-group { flex: 1 1 180px; min-width: 0; }
+.log-filters { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-bottom: 8px; }
+.log-filters label { display: grid; gap: 6px; font-size: 14px; }
+.log-filters .log-search { flex: 1 1 220px; min-width: 0; }
+.log-copy { display: block; min-height: 44px; margin-top: 4px; color: #cbd5e1; text-decoration: underline; }
+@media (max-width: 640px) {
+    .rule-actions { width: 100%; }
+    .rule-actions button { flex: 1 1 auto; }
+    .preset-row > .field-group { flex-basis: 100%; }
+    .log-filters .log-search { flex-basis: 100%; }
+}

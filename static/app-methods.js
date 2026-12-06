@@ -40,6 +40,7 @@
       this.currentView = this.setupStatus.needs_setup ? "setup" : "home";
       if (this.currentView === "setup") this.workspaceLogsOpened = false;
       this.loadLastSyncParams();
+      this.loadSyncPresets();
       this.bootstrapReady = true;
       if (this.currentView === "home" && this.workspaceSection !== "history") this.selectWorkspace(this.workspaceSection);
     },
@@ -458,16 +459,69 @@
       }
     },
     async deleteFilter(id) {
+      return this.mutateFilter(() => api.deleteJson(`/api/filter_rules/${id}`));
+    },
+    async updateFilter(id, changes) {
+      return this.mutateFilter(() => api.requestJson(`/api/filter_rules/${id}`, {method:'PATCH', json:changes}));
+    },
+    async moveFilter(id, direction) {
+      return this.mutateFilter(() => api.postJson(`/api/filter_rules/${id}/move`, {direction}));
+    },
+    async mutateFilter(action) {
+      if (this.filterSaving) return false;
+      this.filterSaving = true;
       try {
-        api.ensureSuccess(await api.deleteJson(`/api/filter_rules/${id}`), "删除过滤规则失败");
+        api.ensureSuccess(await action(), '更新过滤规则失败');
         await this.loadFilters();
+        return true;
       } catch (error) {
-        this.handleApiError(error, "删除过滤规则失败");
+        this.handleApiError(error, '更新过滤规则失败');
+        return false;
+      } finally {
+        this.filterSaving = false;
       }
     },
   };
 
   const syncMethods = {
+    loadSyncPresets() {
+      try {
+        const saved = JSON.parse(localStorage.getItem('tgcs-sync-presets-v1')) || [];
+        this.syncPresets = saved.map(item => ({name:item.name, params:cleanSyncParams(item.params)}))
+          .filter(item => typeof item.name === 'string' && item.params);
+      } catch (_) { this.syncPresets = []; }
+    },
+    persistSyncPresets(presets) {
+      try {
+        localStorage.setItem('tgcs-sync-presets-v1', JSON.stringify(presets));
+        this.syncPresets = presets;
+        return true;
+      } catch (error) {
+        this.showToast('无法保存预设，请检查浏览器存储设置', 'error');
+        return false;
+      }
+    },
+    saveSyncPreset(name) {
+      if (this.syncStarting || this.syncStatus.is_syncing) return;
+      name = name.trim();
+      if (!name) return;
+      const preset = {name, params:{...cleanSyncParams(this.syncForm), force_send:'0'}};
+      const presets = [...this.syncPresets];
+      const index = presets.findIndex(item => item.name === name);
+      if (index < 0) presets.push(preset); else presets[index] = preset;
+      if (this.persistSyncPresets(presets)) this.showToast('预设已保存');
+    },
+    loadSyncPreset(name) {
+      if (this.syncStarting || this.syncStatus.is_syncing) return;
+      const preset = this.syncPresets.find(item => item.name === name);
+      if (!preset) return;
+      Object.assign(this.syncForm, preset.params, {force_send:'0'});
+      this.showToast('已填入预设，请核对后开始');
+    },
+    deleteSyncPreset(name) {
+      if (this.syncStarting || this.syncStatus.is_syncing) return;
+      if (this.persistSyncPresets(this.syncPresets.filter(item => item.name !== name))) this.showToast('预设已删除');
+    },
     loadLastSyncParams() {
       try { this.lastSyncParams = cleanSyncParams(JSON.parse(localStorage.getItem('tgcs-last-sync-v1'))); }
       catch (_) { this.lastSyncParams = null; }

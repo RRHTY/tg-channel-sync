@@ -24,6 +24,7 @@ _db_conn: aiosqlite.Connection | None = None
 _db_lock: asyncio.Lock | None = None
 _db_loop: asyncio.AbstractEventLoop | None = None
 _saved_message_account_id = 0
+_compiled_filter_rules = None
 
 
 class MessageDeliveryPendingError(RuntimeError):
@@ -56,13 +57,14 @@ def _require_saved_owner(owner_id: int) -> int:
 
 
 async def _ensure_db_context() -> asyncio.Lock:
-    global _db_lock, _db_loop, _db_conn
+    global _db_lock, _db_loop, _db_conn, _compiled_filter_rules
     current_loop = asyncio.get_running_loop()
     if _db_lock is None:
         _db_lock = asyncio.Lock()
         _db_loop = current_loop
         return _db_lock
     if _db_loop is not current_loop:
+        _compiled_filter_rules = None
         old_conn = _db_conn
         _db_conn = None
         _db_lock = asyncio.Lock()
@@ -90,8 +92,9 @@ async def _get_connection() -> aiosqlite.Connection:
 
 
 async def close_db() -> None:
-    global _db_conn
+    global _db_conn, _compiled_filter_rules
     async with await _ensure_db_context():
+        _compiled_filter_rules = None
         if _db_conn is not None:
             await _db_conn.close()
             _db_conn = None
@@ -294,6 +297,12 @@ async def _ensure_supporting_tables(conn: aiosqlite.Connection) -> None:
         await conn.execute("ALTER TABLE filter_rules ADD COLUMN is_case_sensitive INTEGER DEFAULT 0")
     except Exception:
         pass
+    columns = {row[1] for row in await (await conn.execute('PRAGMA table_info(filter_rules)')).fetchall()}
+    if 'enabled' not in columns:
+        await conn.execute('ALTER TABLE filter_rules ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1')
+    if 'position' not in columns:
+        await conn.execute('ALTER TABLE filter_rules ADD COLUMN position INTEGER NOT NULL DEFAULT 0')
+        await conn.execute('UPDATE filter_rules SET position = id')
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_channel_source ON channel_mappings(source_id)")
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_channel_target ON channel_mappings(target_id)")
     await conn.execute(
@@ -389,6 +398,8 @@ async def bind_saved_message_account(account_id: int) -> None:
 async def init_db():
     warning = "旧收藏夹断点的账号归属无法确认，已隔离保留，当前登录账号不会自动继承。"
     async def action(conn: aiosqlite.Connection):
+        global _compiled_filter_rules
+        _compiled_filter_rules = None
         await conn.execute("BEGIN IMMEDIATE")
         await _migrate_channel_mappings(conn)
         await _migrate_message_mappings(conn)
@@ -827,7 +838,7 @@ async def _append_log(table: str, fields: tuple[str, str], values: tuple[str, st
     async def action(conn: aiosqlite.Connection):
         await conn.execute(f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", values)
         await conn.execute(
-            f"DELETE FROM {table} WHERE id NOT IN (SELECT id FROM {table} ORDER BY id DESC LIMIT ?)",
+            f"DELETE FROM {table} WHERE id < (SELECT id FROM {table} ORDER BY id DESC LIMIT 1 OFFSET ? - 1)",
             (retention_limit,),
         )
 
@@ -888,7 +899,7 @@ async def add_msg_log(action: str, detail: str):
 async def get_sys_logs_after(last_id: int) -> list:
     return await _fetchall(
         "SELECT id, datetime(created_at, 'localtime'), level, message "
-        "FROM system_logs WHERE id > ? ORDER BY id DESC LIMIT 50",
+        "FROM system_logs WHERE id > ? ORDER BY id ASC LIMIT 50",
         (last_id,),
     )
 
@@ -904,7 +915,7 @@ async def get_recent_sys_logs(limit: int = LOG_RETENTION_LIMIT) -> list:
 async def get_msg_logs_after(last_id: int) -> list:
     return await _fetchall(
         "SELECT id, datetime(created_at, 'localtime'), action, detail "
-        "FROM message_logs WHERE id > ? ORDER BY id DESC LIMIT 50",
+        "FROM message_logs WHERE id > ? ORDER BY id ASC LIMIT 50",
         (last_id,),
     )
 
@@ -955,34 +966,91 @@ async def update_settings(settings: dict):
 
 async def add_filter_rule(rule_type: str, pattern: str, replacement: str = "", is_case_sensitive: int = 0):
     validate_filter_rule(rule_type, pattern, replacement, is_case_sensitive)
-    await _execute(
-        "INSERT INTO filter_rules (rule_type, pattern, replacement, is_case_sensitive) VALUES (?, ?, ?, ?)",
+    await _write_filter_rule(
+        "INSERT INTO filter_rules (rule_type, pattern, replacement, is_case_sensitive, position) "
+        "SELECT ?, ?, ?, ?, COALESCE(MAX(position), 0) + 1 FROM filter_rules",
         (rule_type, pattern, replacement, is_case_sensitive),
-        commit=True,
     )
 
 
 async def get_all_filter_rules() -> list:
-    return await _fetchall("SELECT id, rule_type, pattern, replacement, is_case_sensitive FROM filter_rules")
+    return await _fetchall("SELECT id, rule_type, pattern, replacement, is_case_sensitive, enabled, position FROM filter_rules ORDER BY position, id")
 
 
 async def delete_filter_rule(rule_id: int):
-    await _execute("DELETE FROM filter_rules WHERE id = ?", (rule_id,), commit=True)
+    await _write_filter_rule("DELETE FROM filter_rules WHERE id = ?", (rule_id,))
 
 
+async def _write_filter_rule(sql: str, params: tuple):
+    async def action(conn):
+        global _compiled_filter_rules
+        await conn.execute(sql, params)
+        _compiled_filter_rules = None
+    await _run_in_db(action, commit=True)
+
+
+async def update_filter_rule(rule_id: int, **changes):
+    async def action(conn):
+        global _compiled_filter_rules
+        row = await (await conn.execute(
+            'SELECT rule_type, pattern, replacement, is_case_sensitive, enabled FROM filter_rules WHERE id = ?', (rule_id,)
+        )).fetchone()
+        if row is None:
+            raise ValueError('过滤规则不存在')
+        values = dict(zip(('rule_type', 'pattern', 'replacement', 'is_case_sensitive', 'enabled'), row))
+        values.update(changes)
+        if set(changes) != {'enabled'} or values['enabled']:
+            validate_filter_rule(values['rule_type'], values['pattern'], values['replacement'], values['is_case_sensitive'])
+        await conn.execute(
+            'UPDATE filter_rules SET rule_type = ?, pattern = ?, replacement = ?, is_case_sensitive = ?, enabled = ? WHERE id = ?',
+            (*values.values(), rule_id),
+        )
+        _compiled_filter_rules = None
+    await _run_in_db(action, commit=True)
+
+
+async def move_filter_rule(rule_id: int, direction: str):
+    async def action(conn):
+        global _compiled_filter_rules
+        rows = await (await conn.execute('SELECT id, position FROM filter_rules ORDER BY position, id')).fetchall()
+        ids = [row[0] for row in rows]
+        if rule_id not in ids:
+            raise ValueError('过滤规则不存在')
+        index = ids.index(rule_id)
+        neighbor = index + (-1 if direction == 'up' else 1)
+        if 0 <= neighbor < len(rows):
+            await conn.executemany('UPDATE filter_rules SET position = ? WHERE id = ?',
+                                   [(rows[neighbor][1], rule_id), (rows[index][1], rows[neighbor][0])])
+            _compiled_filter_rules = None
+    await _run_in_db(action, commit=True)
+
+
+async def _get_compiled_filter_rules():
+    async def action(conn):
+        global _compiled_filter_rules
+        if _compiled_filter_rules is None:
+            rows = await (await conn.execute(
+                'SELECT rule_type, pattern, replacement, is_case_sensitive FROM filter_rules WHERE enabled = 1 ORDER BY position, id'
+            )).fetchall()
+            compiled = []
+            for rule_type, pattern, replacement, sensitive in rows:
+                try:
+                    compiled.append((rule_type, _compile_filter_regex(pattern, sensitive), replacement))
+                except re.error:
+                    continue
+            _compiled_filter_rules = compiled
+        return _compiled_filter_rules
+    return await _run_in_db(action)
 
 
 async def apply_message_filters(text_html: str, has_media: bool, file_name: str) -> tuple[bool, str]:
     del has_media
-    rules = await get_all_filter_rules()
-    should_skip = False
     new_text = text_html or ""
-    for _, rule_type, pattern, replacement, is_case_sensitive in rules:
+    for rule_type, regex, replacement in await _get_compiled_filter_rules():
         try:
-            regex = _compile_filter_regex(pattern, is_case_sensitive)
             should_skip, new_text = _apply_filter_rule(rule_type, regex, replacement, new_text, file_name)
             if should_skip:
-                break
+                return True, new_text
         except re.error:
             continue
-    return should_skip, new_text
+    return False, new_text

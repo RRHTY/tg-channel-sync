@@ -23,7 +23,9 @@ class UserAuthLiveTests(unittest.IsolatedAsyncioTestCase):
             main.app_info_cache, {'user': {'status': main.STATUS_INITIALIZING}}
         ), patch.object(main, 'SHUTDOWN_EVENT', asyncio.Event()), patch.object(
             main.db, 'get_sys_logs_after', AsyncMock(return_value=[])
-        ), patch.object(main.db, 'get_msg_logs_after', AsyncMock(return_value=[])):
+        ), patch.object(main.db, 'get_msg_logs_after', AsyncMock(return_value=[])), patch.object(
+            main.db, 'get_recent_sys_logs', AsyncMock(return_value=[])
+        ), patch.object(main.db, 'get_recent_msg_logs', AsyncMock(return_value=[])):
             response = await main.sse_stream(SimpleNamespace(is_disconnected=AsyncMock(return_value=False)))
             stream = response.body_iterator
             try:
