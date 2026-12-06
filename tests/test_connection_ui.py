@@ -6,6 +6,46 @@ from pathlib import Path
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required')
 class ConnectionUiTests(unittest.TestCase):
+    def test_home_keeps_all_retained_logs_and_follows_saved_limits(self):
+        script = r'''
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+class Source {close(){}}
+let messageRows=Array.from({length:348},(_,i)=>({id:i+1,detail:'entry '+(i+1)}));
+let systemRows=Array.from({length:180},(_,i)=>({id:i+1}));
+let config={telegram:{api_id:'',extra_bot_tokens:''},app:{theme:'clover'},sync:{system_log_retention_limit:1000,message_log_retention_limit:5000}};
+const context={window:{TgcsApi:{
+ getJson:async url=>url==='/api/config'?JSON.parse(JSON.stringify(config)):url.includes('/message')?messageRows:systemRows,
+ postJson:async(url,payload)=>{config=payload;return {config:JSON.parse(JSON.stringify(config))};},ensureSuccess:x=>x}},
+ EventSource:Source,document:{getElementById:()=>null},setInterval:()=>1,clearInterval(){}};
+vm.runInNewContext(fs.readFileSync('static/app-methods.js','utf8'),context);
+const state={...context.window.TgcsAppMethods,bootstrapReady:true,syncStatus:{is_syncing:false},sysLogs:[],msgLogs:[],
+ $nextTick:fn=>fn(),scrollLogsToBottom(){},applyTheme:theme=>theme,loadSetupStatus:async()=>{},loadUserAuthStatus:async()=>{},handleApiError(error){throw error;}};
+(async()=>{
+ await state.loadConfig();
+ await state.loadSystemLogs(); await state.loadMessageLogs();
+ assert.equal(state.msgLogs.length,348); assert.equal(state.sysLogs.length,180);
+ state.setupSSE(); const source=state.sseConnection;
+ source.onmessage({data:JSON.stringify({msg_logs:[{id:349}]})});
+ assert.equal(state.msgLogs.length,349);
+ state.pushSystemNotice('local notice'); assert.equal(state.sysLogs.filter(item=>typeof item.id==='number').length,180);
+ messageRows=Array.from({length:5000},(_,i)=>({id:i+1})); await state.loadMessageLogs();
+ source.onmessage({data:JSON.stringify({msg_logs:[{id:5000},{id:5001}]})});
+ assert.equal(state.msgLogs.length,5000); assert.equal(state.msgLogs[0].id,2); assert.equal(state.msgLogs.at(-1).id,5001);
+ state.configForm.sync.message_log_retention_limit=200;
+ source.onmessage({data:JSON.stringify({msg_logs:[{id:5001}]})});
+ assert.equal(state.msgLogs.length,5000,'unsaved settings must not change the log limit');
+ messageRows=Array.from({length:5000},(_,i)=>({id:i+2}));
+ await state.saveConfig(false);
+ assert.equal(state.msgLogs.length,200); assert.equal(state.msgLogs[0].id,4802);
+ messageRows=Array.from({length:500},(_,i)=>({id:i+4502}));
+ state.configForm.sync.message_log_retention_limit=500;
+ await state.saveConfig(false);
+ assert.equal(state.msgLogs.length,500); assert.equal(state.msgLogs[0].id,4502);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+'''
+        result = subprocess.run([shutil.which('node'), '-e', script], cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, encoding='utf-8', timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_login_hint_distinguishes_connecting_from_logged_out(self):
         script = r'''
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
@@ -38,7 +78,7 @@ let calls=0, complete, watchdog;
 const context = {window:{TgcsApi:{getJson:()=>new Promise(r=>complete=r),ensureSuccess:x=>x}}, EventSource:Source, document:{getElementById:()=>null}, setInterval:fn=>{watchdog=fn;return 1;}, clearInterval(){}};
 vm.runInNewContext(fs.readFileSync('static/app-methods.js','utf8'),context);
 const m=context.window.TgcsAppMethods;
-const state={...m,bootstrapReady:true,connectionState:'connecting',syncStatus:{is_syncing:false},sysLogs:[{id:1}],msgLogs:[],showToast(){},handleApiError(){},$nextTick:fn=>fn(),scrollLogsToBottom(){}};
+const state={...m,logRetention:{system:100,message:100},bootstrapReady:true,connectionState:'connecting',syncStatus:{is_syncing:false},sysLogs:[{id:1}],msgLogs:[],showToast(){},handleApiError(){},$nextTick:fn=>fn(),scrollLogsToBottom(){}};
 (async()=>{
 state.setupSSE(); const first=state.sseConnection;
 first.onmessage({data:JSON.stringify({status:{is_syncing:false},sys_logs:[{id:1},{id:2}]})});

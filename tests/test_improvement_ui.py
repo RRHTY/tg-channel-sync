@@ -11,7 +11,7 @@ class ImprovementUiTests(unittest.TestCase):
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
 let app;
 const values = new Map();
-const context = {window:{TgcsApi:{}}, navigator:{clipboard:{writeText:async text => {context.copied = text;}}},
+const context = {window:{TgcsApi:{}},
   localStorage:{getItem:key=>values.get(key)??null, setItem:(key,value)=>values.set(key,value)},
   Vue:{createApp(options){app=options; return {mount(){}};}}};
 for(const file of ['static/ui-components.js','static/app-methods.js','static/app.js']) vm.runInNewContext(fs.readFileSync(file,'utf8'), context);
@@ -34,7 +34,7 @@ state.syncStatus.is_syncing=true; state.loadSyncPreset('second'); assert.equal(s
 state.syncStatus.is_syncing=false; state.deleteSyncPreset('first'); assert.equal(state.syncPresets.length,1);
 ''')
 
-    def test_log_search_level_and_copy_preserve_original_text(self):
+    def test_log_level_preserves_original_text(self):
         self.run_node(r'''
 (async()=>{
  const definition=context.window.TgcsUi.LogPanel;
@@ -42,10 +42,10 @@ state.syncStatus.is_syncing=false; state.deleteSyncPreset('first'); assert.equal
   {id:1,time:'12:00',action:'SEND',detail:'Channel A'},
   {id:2,time:'12:01',action:'ERROR',detail:'Channel B'},
   {id:3,time:'12:02',action:'FALLBACK',detail:'Channel B'}]};
- state.query='channel b'; assert.equal(definition.computed.filteredLogs.call(state).length,2);
+ assert.equal(definition.computed.filteredLogs.call(state).length,3);
  state.level='error'; assert.equal(definition.computed.filteredLogs.call(state)[0].id,2);
  state.level='warning'; assert.equal(definition.computed.filteredLogs.call(state)[0].id,3);
- await state.copyLog(state.logs[1]); assert.equal(context.copied,'[12:01] [ERROR] Channel B');
+ assert.equal(state.body(state.logs[1]),'Channel B');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 ''')
 

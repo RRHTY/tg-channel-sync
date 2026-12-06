@@ -8,6 +8,23 @@ import main
 
 
 class LogExportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_home_logs_use_each_configured_retention_limit(self):
+        with patch.object(database, 'get_config', return_value={'sync': {
+            'system_log_retention_limit': 1000, 'message_log_retention_limit': 5000,
+        }}):
+            await database._executemany('INSERT INTO message_logs (action, detail) VALUES (?, ?)',
+                                       [('SEND', str(i)) for i in range(348)], commit=True)
+            self.assertEqual(len(await main.get_message_logs()), 348)
+            await database._executemany('INSERT INTO message_logs (action, detail) VALUES (?, ?)',
+                                       [('SEND', str(i)) for i in range(5000)], commit=True)
+            await database._executemany('INSERT INTO system_logs (level, message) VALUES (?, ?)',
+                                       [('INFO', str(i)) for i in range(1100)], commit=True)
+            messages, systems = await main.get_message_logs(), await main.get_system_logs()
+            self.assertEqual(len(messages), 5000)
+            self.assertEqual(len(systems), 1000)
+            self.assertEqual([row['id'] for row in messages], list(range(349, 5349)))
+            self.assertEqual([row['id'] for row in systems], list(range(101, 1101)))
+
     async def asyncSetUp(self):
         self.temp_dir = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / "temp")
         self.db_path = Path(self.temp_dir.name) / "data.db"

@@ -1459,14 +1459,14 @@ textarea.input-box {
 :root .filters-workspace .filter-form > .btn-primary { width: 176px; align-self: flex-end; min-height: 46px; }
 :root .filters-workspace .choice-card { min-height: 46px; border-color: var(--workspace-line); background: white; }
 :root .filters-workspace .choice-card:has(input:checked) { background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 36%, var(--workspace-line)); }
-:root .filters-workspace .rule-scroll { display: grid; gap: 14px; max-height: none; margin-top: 22px; }
-:root .filters-workspace .mapping-item { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 20px; border: 1px solid color-mix(in srgb, var(--primary) 34%, var(--workspace-line)); border-radius: 14px; background: color-mix(in srgb, var(--primary-soft) 36%, white); }
+:root .filters-workspace .rule-scroll { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-height: none; margin-top: 12px; }
+:root .filters-workspace .mapping-item { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: fit-content; max-width: 100%; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--primary) 34%, var(--workspace-line)); border-radius: 8px; background: color-mix(in srgb, var(--primary-soft) 36%, white); }
 :root .rule-copy { min-width: 0; }
-:root .rule-kind { display: block; margin-bottom: 8px; color: var(--primary-ink); font-size: 14px; font-weight: 600; }
-:root .rule-expression { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 16px; line-height: 1.6; font-weight: 600; overflow-wrap: anywhere; }
+:root .rule-kind { display: block; margin-bottom: 2px; color: var(--primary-ink); font-size: 12px; font-weight: 500; }
+:root .rule-expression { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 14px; line-height: 1.4; font-weight: 500; overflow-wrap: anywhere; }
 :root .rule-arrow { color: var(--muted); }
 :root .rule-replacement { color: var(--primary-ink); }
-:root .rule-scroll .delete-action { flex: none; min-height: 44px; font-size: 14px; }
+:root .rule-scroll .delete-action { flex: none; }
 :root .restore-bar { margin-bottom: 16px; justify-content: flex-start; gap: 24px; }
 :root .restore-bar button:disabled { opacity: .45; cursor: default; }
 :root .destination-choice { margin-top: 6px; min-height: 40px; font-size: 13px; }
@@ -1569,20 +1569,15 @@ textarea.input-box {
 
 .rule-form-actions, .rule-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .rule-form-actions { justify-content: flex-end; }
-:root .filters-workspace .rule-item { flex-wrap: wrap; }
-.rule-item .rule-copy { flex: 1 1 240px; min-width: 0; }
-.rule-actions button { min-height: 44px; padding: 8px 12px; }
+.rule-actions { flex-wrap: nowrap; gap: 4px; }
+.rule-item .rule-copy { min-width: 0; }
+:root .rule-actions button { width: auto; min-height: 30px; padding: 4px 6px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
 :root .filters-workspace .rule-disabled { border-style: dashed; background: #f8fafc; }
 .preset-panel { margin-bottom: 16px; }
 .preset-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; }
 .preset-row .field-group { flex: 1 1 180px; min-width: 0; }
 .log-filters { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-bottom: 8px; }
 .log-filters label { display: grid; gap: 6px; font-size: 14px; }
-.log-filters .log-search { flex: 1 1 220px; min-width: 0; }
-.log-copy { display: block; min-height: 44px; margin-top: 4px; color: #cbd5e1; text-decoration: underline; }
 @media (max-width: 640px) {
-    .rule-actions { width: 100%; }
-    .rule-actions button { flex: 1 1 auto; }
     .preset-row > .field-group { flex-basis: 100%; }
-    .log-filters .log-search { flex-basis: 100%; }
 }

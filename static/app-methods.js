@@ -6,12 +6,12 @@
     if (!value || !['api', 'json', 'clone'].includes(value.mode)) return null;
     return Object.fromEntries(syncParamKeys.filter(key => typeof value[key] === 'string' || (typeof value[key] === 'number' && Number.isFinite(value[key]))).map(key => [key, value[key]]));
   }
-  function mergeLogs(...groups) {
+  function mergeLogs(limit, ...groups) {
     const unique = [...new Map(groups.flat().map(item => [item.id, item])).values()];
     const server = unique.filter(item => typeof item.id === 'number').sort((a, b) => a.id - b.id);
     // Local notices have no server sequence; keep a small separate tail.
     const local = unique.filter(item => typeof item.id !== 'number').slice(-20);
-    return [...server, ...local].slice(-100);
+    return [...server, ...local].slice(-(limit ?? Infinity));
   }
 
   const uiMethods = {
@@ -59,7 +59,6 @@
     navigateTo(view) {
       this.currentView = view;
       this.$nextTick(() => {
-        window.scrollTo({ top: 0, behavior: "smooth" });
         if (view === "home" && this.isSinglePage && !this.workspaceLogsOpened) this.scrollLogsToBottom();
       });
     },
@@ -96,7 +95,7 @@
     pushSystemNotice(message, level = "WARNING") {
       const locale = window.TgcsI18n?.state.language === "en" ? "en" : "zh-CN";
       const time = new Date().toLocaleString(locale, { hour12: false }).replace(/\//g, "-");
-      this.sysLogs = [...this.sysLogs, { id: `local-${Date.now()}`, time, level, msg: message }].slice(-100);
+      this.sysLogs = mergeLogs(this.logRetention?.system, this.sysLogs, [{ id: `local-${Date.now()}`, time, level, msg: message }]);
       this.$nextTick(() => this.scrollLogsToBottom({ sys: true, msg: false }));
     },
     showAppError(message) {
@@ -138,6 +137,7 @@
     },
     async loadConfig() {
       this.configForm = api.ensureSuccess(await api.getJson("/api/config"), "加载配置失败");
+      this.logRetention = { system: this.configForm.sync.system_log_retention_limit, message: this.configForm.sync.message_log_retention_limit };
       this.normalizeConfigForm();
       this.configForm.app.theme = this.applyTheme(this.configForm.app.theme, true);
     },
@@ -166,10 +166,12 @@
         const res = api.ensureSuccess(await api.postJson("/api/config", payload), "保存配置失败");
         if (showToast) this.showToast(res.message);
         this.configForm = res.config;
+        this.logRetention = { system: this.configForm.sync.system_log_retention_limit, message: this.configForm.sync.message_log_retention_limit };
         this.normalizeConfigForm();
         this.configForm.app.theme = this.applyTheme(this.configForm.app.theme, true);
         await this.loadSetupStatus();
         await this.loadUserAuthStatus();
+        await Promise.all([this.loadSystemLogs(), this.loadMessageLogs()]);
         return res;
       } catch (error) {
         this.handleApiError(error, "保存配置失败");
@@ -277,8 +279,8 @@
           this.sendCodeCooldown = this.userAuth.send_code_cooldown || 0;
           this.updateUserAuthLabel();
         }
-        if (data.sys_logs) this.sysLogs = mergeLogs(this.sysLogs, data.sys_logs);
-        if (data.msg_logs) this.msgLogs = mergeLogs(this.msgLogs, data.msg_logs);
+        if (data.sys_logs) this.sysLogs = mergeLogs(this.logRetention?.system, this.sysLogs, data.sys_logs);
+        if (data.msg_logs) this.msgLogs = mergeLogs(this.logRetention?.message, this.msgLogs, data.msg_logs);
         this.$nextTick(() => this.scrollLogsToBottom({ sys: shouldFollowSys, msg: shouldFollowMsg }));
       };
       if (this.connectionTimer) clearInterval(this.connectionTimer);
@@ -295,7 +297,7 @@
       const before = new Set(this.sysLogs.map(item => item.id));
       const rows = api.ensureSuccess(await api.getJson("/api/logs/system"), "加载系统日志失败");
       if (request !== this.sysLogRequest) return;
-      this.sysLogs = mergeLogs(rows, this.sysLogs.filter(item => !before.has(item.id)));
+      this.sysLogs = mergeLogs(this.logRetention?.system, rows, this.sysLogs.filter(item => !before.has(item.id)));
       this.$nextTick(() => this.scrollLogsToBottom({ sys: true, msg: false }));
     },
     async loadMessageLogs() {
@@ -303,7 +305,7 @@
       const before = new Set(this.msgLogs.map(item => item.id));
       const rows = api.ensureSuccess(await api.getJson("/api/logs/message"), "加载消息日志失败");
       if (request !== this.msgLogRequest) return;
-      this.msgLogs = mergeLogs(rows, this.msgLogs.filter(item => !before.has(item.id)));
+      this.msgLogs = mergeLogs(this.logRetention?.message, rows, this.msgLogs.filter(item => !before.has(item.id)));
       this.$nextTick(() => this.scrollLogsToBottom({ sys: false, msg: true }));
     },
     exportSystemLogs() {

@@ -229,7 +229,7 @@ assert.equal(system.scrollTop, 0);
 value.navigateTo('home');
 assert.equal(system.scrollTop, 900);
 assert.equal(value.workspaceLogsOpened, true);
-assert.deepEqual(plain(windowScrolls.at(-1)), {top: 0, behavior: 'smooth'});
+assert.equal(windowScrolls.length, 0);
 
 system.scrollTop = 120;
 value.selectWorkspace('logs');
@@ -238,6 +238,7 @@ value.navigateTo('settings');
 value.navigateTo('home');
 assert.equal(system.scrollTop, 120);
 assert.equal(value.workspaceLogsOpened, true);
+assert.equal(windowScrolls.length, 0);
 ''')
 
     def test_setup_rebuild_initializes_new_log_panel_and_preserves_later_reading(self):

@@ -532,7 +532,7 @@ async def sse_stream(request: Request):
 
 @app.get("/api/logs/system")
 async def get_system_logs():
-    rows = await db.get_recent_sys_logs()
+    rows = await db.get_recent_sys_logs(limit=db.get_log_retention_limit("system_logs"))
     return [{"id": row[0], "time": row[1], "level": row[2], "msg": row[3]} for row in reversed(rows)]
 
 
@@ -556,7 +556,7 @@ async def clear_system_logs():
 
 @app.get("/api/logs/message")
 async def get_message_logs():
-    rows = await db.get_recent_msg_logs()
+    rows = await db.get_recent_msg_logs(limit=db.get_log_retention_limit("message_logs"))
     return [{"id": row[0], "time": row[1], "action": row[2], "detail": row[3]} for row in reversed(rows)]
 
 

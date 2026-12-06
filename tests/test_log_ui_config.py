@@ -150,8 +150,8 @@ class LogUiConfigTests(unittest.TestCase):
         self.assertIn('is_case_sensitive: submittedRule.is_case_sensitive', content)
         self.assertNotIn('this.newFilter = { rule_type: "replace"', content)
 
-    def test_view_navigation_returns_to_page_top(self):
+    def test_view_navigation_does_not_return_to_page_top(self):
         content = (ROOT / "static" / "app-methods.js").read_text(encoding="utf-8")
 
         self.assertIn("navigateTo(view)", content)
-        self.assertIn('window.scrollTo({ top: 0, behavior: "smooth" })', content)
+        self.assertNotIn('window.scrollTo(', content)
