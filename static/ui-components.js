@@ -246,10 +246,10 @@ const LogPanel = {
   },
   template: `<app-card>
     <div class="panel-heading">
-      <div>
-
+      <div class="log-heading-title">
         <h2 class="panel-title">{{ $t(title) }}</h2>
-
+        <select v-model="level" class="input-box log-level-select" :aria-label="$t('日志级别')"><option value="all">{{ $t('全部') }}</option><option value="error">{{ $t('错误') }}</option><option value="warning">{{ $t('警告') }}</option></select>
+        <span class="field-hint">{{ $t('显示 {shown} / {total} 条', {shown:filteredLogs.length, total:(logs || []).length}) }}</span>
       </div>
       <div class="log-actions">
         <button @click="$emit('export')" class="btn-secondary btn-inline !px-3 !py-1 text-xs">{{ $t('导出') }}</button>
@@ -257,7 +257,6 @@ const LogPanel = {
         <button @click="$emit('clear')" class="delete-action">{{ $t('清理') }}</button>
       </div>
     </div>
-    <div class="log-filters"><label><span>{{ $t('日志级别') }}</span><select v-model="level" class="input-box"><option value="all">{{ $t('全部') }}</option><option value="error">{{ $t('错误') }}</option><option value="warning">{{ $t('警告') }}</option></select></label><span class="field-hint">{{ $t('显示 {shown} / {total} 条', {shown:filteredLogs.length, total:(logs || []).length}) }}</span></div>
     <div :id="panelId" class="log-panel">
       <div v-for="log in filteredLogs" :key="log.id" class="border-b border-slate-800 pb-2 text-slate-200">
         <div class="grid grid-cols-[150px_minmax(0,1fr)] items-start gap-3">

@@ -648,9 +648,6 @@ textarea.input-box {
     background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
     padding: 0.8rem;
 }
-.settings-group + .settings-group {
-    margin-top: 0.65rem;
-}
 .settings-group-header {
     margin-bottom: 0.6rem;
 }
@@ -977,7 +974,7 @@ textarea.input-box {
 .log-workspace { margin-top: 1rem; }
 .log-workspace > .card { margin-bottom: 0; }
 .log-switch { margin-bottom: 0.8rem; }
-.log-panel { height: 19rem; border: 1px solid var(--log-border); border-radius: 0.85rem; background: var(--log-base); }
+.log-panel { height: 19rem; border: 1px solid var(--log-border); border-radius: 0.85rem; background: var(--log-base); color-scheme: dark; }
 .log-level-error { border-color: rgba(248, 113, 113, 0.38); background: rgba(127, 29, 29, 0.38); color: #fecaca; }
 .log-level-warning { border-color: color-mix(in srgb, var(--warm) 30%, transparent); background: color-mix(in srgb, var(--warm-ink) 34%, transparent); color: var(--warm); }
 .log-level-success { border-color: color-mix(in srgb, var(--primary) 35%, transparent); background: color-mix(in srgb, var(--primary-dark) 38%, transparent); color: var(--primary-bright); }
@@ -1456,7 +1453,7 @@ textarea.input-box {
 :root .mapping-workspace > .compact-details { margin-top: 16px; border-bottom: 0; }
 :root .filters-workspace { display: flex; flex-direction: column; gap: 22px; }
 :root .filters-workspace .filter-form { gap: 14px; }
-:root .filters-workspace .filter-form > .btn-primary { width: 176px; align-self: flex-end; min-height: 46px; }
+:root .filters-workspace .rule-form-actions > .btn-primary { width: 176px; min-height: 46px; }
 :root .filters-workspace .choice-card { min-height: 46px; border-color: var(--workspace-line); background: white; }
 :root .filters-workspace .choice-card:has(input:checked) { background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 36%, var(--workspace-line)); }
 :root .filters-workspace .rule-scroll { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-height: none; margin-top: 12px; }
@@ -1513,7 +1510,7 @@ textarea.input-box {
     :root .mapping-workspace .mapping-form,
     :root .mapping-workspace .mapping-editor { padding: 16px; }
     :root .mapping-workspace .mapping-form > .btn-primary,
-    :root .filters-workspace .filter-form > .btn-primary { width: 100%; }
+    :root .filters-workspace .rule-form-actions > .btn-primary { width: 100%; }
     :root .mapping-workspace .mapping-route { gap: 12px; font-size: 14px; }
     :root .mapping-workspace .inline-actions { gap: 2px 18px; }
 }
@@ -1569,6 +1566,7 @@ textarea.input-box {
 
 .rule-form-actions, .rule-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .rule-form-actions { justify-content: flex-end; }
+.rule-form-actions > .btn-secondary { width: auto; }
 .rule-actions { flex-wrap: nowrap; gap: 4px; }
 .rule-item .rule-copy { min-width: 0; }
 :root .rule-actions button { width: auto; min-height: 30px; padding: 4px 6px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
@@ -1576,8 +1574,8 @@ textarea.input-box {
 .preset-panel { margin-bottom: 16px; }
 .preset-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; }
 .preset-row .field-group { flex: 1 1 180px; min-width: 0; }
-.log-filters { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-bottom: 8px; }
-.log-filters label { display: grid; gap: 6px; font-size: 14px; }
+.log-heading-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+:root .log-heading-title .log-level-select { width: auto; min-height: 32px; padding: 4px 8px; border-radius: 8px; font-size: 13px; }
 @media (max-width: 640px) {
     .preset-row > .field-group { flex-basis: 100%; }
 }
