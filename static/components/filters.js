@@ -56,20 +56,20 @@ const GlobalFilters = {
   template:`<div class="filters-workspace">
     <div class="card">
       <div class="panel-heading"><div><h2 class="panel-title">{{ $t('要同步哪些内容') }}</h2></div></div>
-      <div class="grid grid-cols-2 gap-2 sm:grid-cols-4 mb-4"><label v-for="(label, key) in typeLabels" :key="key" class="choice-card !p-2"><input type="checkbox" v-model="settings[key]" true-value="1" false-value="0"><span class="choice-title">{{ $t(label) }}</span></label></div>
+      <div class="grid grid-cols-2 gap-2 sm:grid-cols-4 mb-3"><label v-for="(label, key) in typeLabels" :key="key" class="choice-card !p-2"><input type="checkbox" v-model="settings[key]" true-value="1" false-value="0"><span class="choice-title">{{ $t(label) }}</span></label></div>
       <button @click="$emit('save-settings', settings)" class="btn-secondary">{{ $t('保存选择') }}</button>
     </div>
     <div class="card">
       <div class="panel-heading"><div><h2 class="panel-title">{{ $t('内容过滤（正则）') }}</h2></div><span class="field-badge field-badge-muted">{{ $t('{count} 条', { count:ruleCount }) }}</span></div>
       <p class="field-hint mb-3">{{ $t('规则按列表顺序执行；相册中有一条被屏蔽，整组都会跳过。') }}</p>
-      <fieldset class="filter-form mb-4" :disabled="saving" :aria-busy="saving">
+      <fieldset class="filter-form mb-3" :disabled="saving" :aria-busy="saving">
         <field-group label="规则类型"><select v-model="newRule.rule_type" class="input-box"><option value="replace">{{ $t('替换文本') }}</option><option value="drop">{{ $t('屏蔽消息') }}</option></select></field-group>
         <field-group label="正则表达式"><input v-model="newRule.pattern" maxlength="1000" type="text" :placeholder="$t('例如：广告|推广')" class="input-box font-mono"></field-group>
         <field-group v-if="newRule.rule_type === 'replace'" label="替换内容" hint="留空则删除匹配到的文字"><input v-model="newRule.replacement" maxlength="1000" type="text" class="input-box"></field-group>
         <label class="identity-option text-xs text-slate-600"><input type="checkbox" v-model="newRule.is_case_sensitive" :true-value="1" :false-value="0">{{ $t('区分大小写') }}</label>
         <div class="rule-form-actions"><button @click="saveRule" :disabled="saving || !newRule.pattern" class="btn-primary">{{ $t(saving ? '保存中…' : (editingId ? '保存规则' : '添加规则')) }}</button><button v-if="editingId" type="button" class="btn-secondary" @click="cancelEdit">{{ $t('取消编辑') }}</button></div>
       </fieldset>
-      <details class="compact-details mb-4"><summary>{{ $t('试一下这条规则') }}</summary><div class="form-surface">
+      <details class="compact-details mb-3"><summary>{{ $t('试一下这条规则') }}</summary><div class="form-surface">
         <p class="field-hint">{{ $t('只测试上方这条规则，不会保存或发送消息。带格式的文字按 HTML 匹配。') }}</p>
         <textarea v-model="previewText" maxlength="4000" rows="3" :aria-label="$t('预览文本')" :placeholder="$t('粘贴一段示例文本…')" class="input-box"></textarea>
         <input v-model="previewFile" maxlength="255" :aria-label="$t('预览文件名')" :placeholder="$t('文件名（可选，例如 video.mp4）')" class="input-box">

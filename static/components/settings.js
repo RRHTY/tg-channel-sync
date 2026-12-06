@@ -47,7 +47,7 @@ const UserAuthPanel = {
                 : '请使用你的 Telegram 手机号，包含国家或地区代码。')) }}
           </p>
 
-          <div class="form-stack mt-4">
+          <div class="form-stack mt-3">
             <div v-if="!auth.awaiting_code && !auth.awaiting_password" class="flex flex-col gap-3 md:flex-row">
               <input v-model="phoneNumber" type="text" :aria-label="$t('手机号')" :placeholder="$t('手机号，例如 +8613712345678')" class="input-box">
               <button @click="$emit('send-code', phoneNumber)" :disabled="submitting || cooldown > 0" class="btn-primary md:w-auto md:min-w-[160px]">
@@ -116,7 +116,7 @@ const SettingsPanel = {
 
           </div>
         </div>
-        <language-select class="mb-5 max-w-xl"></language-select>
+        <language-select class="max-w-xl"></language-select>
         <div class="theme-picker" role="radiogroup" :aria-label="$t('界面主题')">
           <button
             v-for="(theme, index) in themes"
@@ -137,7 +137,7 @@ const SettingsPanel = {
             <span class="theme-swatches" aria-hidden="true"><i></i><i></i><i></i></span>
           </button>
         </div>
-        <div class="mt-5 max-w-xl">
+        <div class="mt-3 max-w-xl">
           <field-group label="页面布局" hint="单页展示全部功能，宽屏自动排成两列；侧边栏按菜单切换。选择后即时生效，保存配置后保留。">
             <select v-model="config.app.page_layout" class="input-box">
               <option value="single">{{ $t('单页（默认）') }}</option>
@@ -265,7 +265,7 @@ const SettingsPanel = {
         </div>
 
         <setting-group
-          class="mt-4"
+          class="mt-3"
           title="多个机器人轮流上传"
         >
           <div class="settings-grid-tight">
@@ -308,7 +308,7 @@ const SettingsPanel = {
             <input v-model="config.sync.message_log_retention_limit" type="number" step="1" min="100" class="input-box">
           </field-group>
         </div>
-        <div class="mt-4">
+        <div class="mt-3">
           <toggle-field
             label="在终端显示调试日志"
             :checked="config.app.debug_terminal_logs"
@@ -335,7 +335,7 @@ const SettingsPanel = {
             <span class="settings-compact-note">{{ $t('修改机器人、账号或网络设置后，需要重启程序。') }}</span>
           </div>
         </div>
-        <action-bar class-name="action-bar mt-4">
+        <action-bar class-name="action-bar mt-3">
           <button @click="$emit('save-config', false)" :disabled="saving" class="btn-primary md:w-auto md:min-w-[160px]">{{ $t('保存设置') }}</button>
           <button @click="$emit('save-restart')" :disabled="saving" class="btn-secondary md:w-auto md:min-w-[160px]">{{ $t('保存并重启') }}</button>
         </action-bar>
