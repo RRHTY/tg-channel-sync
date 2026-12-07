@@ -73,8 +73,10 @@ class RichContentTests(unittest.TestCase):
 
     def test_rich_quote_uses_rich_texts_and_retains_zero_position(self):
         params = rich_reply_parameters(7, {"rich_texts": [{"type": "bold", "text": "引用"}], "position": 0})
-        self.assertEqual(params.quote_rich_texts, [{"type": "bold", "text": "引用"}])
-        self.assertEqual(params.quote_position, 0)
+        # 检查实际发送结构，兼容依赖将新字段解析为类型对象的版本。
+        payload = params.model_dump(exclude_none=True)
+        self.assertEqual(payload["quote_rich_texts"], [{"type": "bold", "text": "引用"}])
+        self.assertEqual(payload["quote_position"], 0)
 
     def test_inline_button_text_is_filtered_but_copy_payload_is_not(self):
         rich = {"blocks": [
