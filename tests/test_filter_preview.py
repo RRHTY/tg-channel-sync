@@ -18,8 +18,9 @@ class FilterPreviewTests(unittest.TestCase):
         self.assertTrue(result['dropped'])
 
     def test_pathological_pattern_times_out(self):
+        # 验证真实子进程可被终止，无需等待生产级超时时长。
         with self.assertRaisesRegex(ValueError, '超时'):
-            preview_filter_rule('drop', '(a+)+$', '', 0, 'a' * 200 + '!', '', timeout=2)
+            preview_filter_rule('drop', '(a+)+$', '', 0, 'a' * 200 + '!', '', timeout=0.5)
 
     def test_empty_input_matching_is_not_part_of_validation(self):
         # Both the save and preview entrypoints call this validator.
@@ -30,4 +31,4 @@ class FilterPreviewTests(unittest.TestCase):
         self.assertEqual(result['text'], '')
         # Drop rules still evaluate empty text, unlike replacements.
         with self.assertRaisesRegex(ValueError, '超时'):
-            preview_filter_rule('drop', pattern, '', 0, '', '', timeout=2)
+            preview_filter_rule('drop', pattern, '', 0, '', '', timeout=0.5)

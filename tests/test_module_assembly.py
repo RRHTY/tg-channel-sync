@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
@@ -36,18 +37,23 @@ for field in ('aiogram_bot', 'pyro_user_app'):
     assert getattr(bot_engine, field) is replacement
 assert links.telegram_state is state
 '''
-        for first_module in (
+        first_modules = (
             "bot_engine",
             "sync_worker.realtime.bot_events",
             "sync_worker.realtime.bot_media",
             "telegram_runtime.user_auth",
-        ):
-            with self.subTest(first_module=first_module):
-                result = subprocess.run(
-                    [sys.executable, "-c", script, first_module],
-                    cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=30,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
+        )
+        # 导入次序必须用独立进程验证；两路并行减少重复启动耗时，限制峰值内存。
+        def check_import(first_module):
+            return subprocess.run(
+                [sys.executable, "-c", script, first_module],
+                cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=30,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for first_module, result in zip(first_modules, pool.map(check_import, first_modules)):
+                with self.subTest(first_module=first_module):
+                    self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js required")
     def test_page_loads_all_local_scripts_in_declared_order(self):

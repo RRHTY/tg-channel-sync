@@ -111,7 +111,12 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def test_system_log_retention_uses_configured_limit(self):
         await database.init_db()
         db_logs.get_config = lambda: {"sync": {"system_log_retention_limit": 120, "message_log_retention_limit": 5000}}
-        for index in range(125):
+        # 批量准备历史记录，真实追加仍跨越保留上限；避免为夹具逐条提交。
+        async def seed(conn):
+            await conn.executemany("INSERT INTO system_logs (level, message) VALUES (?, ?)",
+                                   [("INFO", f"log-{index}") for index in range(118)])
+        await database._run_in_db(seed, commit=True)
+        for index in range(118, 125):
             await database.add_sys_log("INFO", f"log-{index}")
 
         rows = await database.get_all_sys_logs()
@@ -122,7 +127,11 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def test_message_log_retention_uses_independent_configured_limit(self):
         await database.init_db()
         db_logs.get_config = lambda: {"sync": {"system_log_retention_limit": 1000, "message_log_retention_limit": 150}}
-        for index in range(160):
+        async def seed(conn):
+            await conn.executemany("INSERT INTO message_logs (action, detail) VALUES (?, ?)",
+                                   [("SEND", f"log-{index}") for index in range(148)])
+        await database._run_in_db(seed, commit=True)
+        for index in range(148, 160):
             await database.add_msg_log("SEND", f"log-{index}")
 
         rows = await database.get_all_msg_logs()
