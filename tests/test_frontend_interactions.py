@@ -67,6 +67,20 @@ class FrontendInteractionTests(unittest.TestCase):
 })().catch(error => {console.error(error); process.exitCode = 1;});
 ''')
 
+    def test_saved_and_private_mapping_submits_account_and_only_required_peer(self):
+        self.run_node(r'''
+(async () => {
+  const calls = [];
+  const state = component('ChannelMapping', {saveMapping:async (...args) => calls.push(args)});
+  Object.assign(state, {source_type:'saved', target_type:'private', target:'@example_bot'});
+  await state.saveRule();
+  Object.assign(state, {source_type:'private', target_type:'saved', source:'123'});
+  await state.saveRule();
+  assert.deepEqual(calls.map(([a,b,o])=>[a,b,o.source_type,o.target_type,o.realtime_sender]),
+    [['','@example_bot','saved','private','user'],['123','','private','saved','user']]);
+})().catch(error => {console.error(error); process.exitCode = 1;});
+''')
+
     def test_mapping_save_preserves_submitted_item_and_snapshot(self):
         self.run_node(r'''
 (async () => {

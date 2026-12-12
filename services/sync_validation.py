@@ -7,7 +7,7 @@ from pathlib import Path
 def validate_sync_request(mode, sender, target_type, source_id, target_id, delay, start_id, end_id, window):
     if mode not in {'api', 'clone', 'json'}:
         raise ValueError('请选择有效的同步模式')
-    if sender not in {'bot', 'user'} or target_type not in {'channel', 'saved'}:
+    if sender not in {'bot', 'user'} or target_type not in {'channel', 'saved', 'private'}:
         raise ValueError('发送身份或目标类型无效')
     if mode != 'json' and not source_id.strip():
         raise ValueError('请填写源频道')

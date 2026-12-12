@@ -93,6 +93,7 @@ const app = createApp({
         mode: "api",
         sender: "bot",
         source_id: "",
+        source_type: "channel",
         target_id: "",
         start_id: "",
         end_id: "",

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import ExitStack, closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import database
@@ -37,6 +38,58 @@ class SavedAccountDatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def bind(self, owner):
         self.assertTrue(hasattr(database, "bind_saved_message_account"), "Verified Saved Messages account binding is required")
         await database.bind_saved_message_account(owner)
+
+    async def test_dialog_routes_forward_both_ways_without_echo_or_account_leak(self):
+        from web.routes import mappings
+        from sync_worker.realtime import public_poller
+        from sync_worker.runtime import sync_state
+        from pyrogram.types import Message, Chat
+        from pyrogram.enums import ChatType
+        from pyrogram.types.messages_and_media.message import Str
+
+        await database.init_db()
+        await self.bind(111)
+        user = SimpleNamespace(is_initialized=True, me=SimpleNamespace(id=111),
+                               get_chat=AsyncMock(return_value=SimpleNamespace(id=222, first_name="Test bot")),
+                               copy_message=AsyncMock(side_effect=[SimpleNamespace(id=42), SimpleNamespace(id=45)]))
+        engine = SimpleNamespace(pyro_user_app=user, aiogram_bot=object(),
+                                 get_public_channel_last_message_id=AsyncMock(return_value=40))
+        self.stack.enter_context(patch.object(mappings.runtime, "_get_loaded_or_patched_bot_engine", return_value=engine))
+        self.stack.enter_context(patch.object(mappings.runtime, "_ensure_public_channel_polling"))
+        self.stack.enter_context(patch.dict(sync_state, is_syncing=False, stop_requested=False))
+        for source, target in [("saved", "private"), ("private", "saved")]:
+            response = await mappings.add_mapping(source_id="@test_bot", target_id="https://t.me/test_bot",
+                source_type=source, target_type=target, realtime_sender="bot",
+                realtime_fallback_to_user="0", realtime_hash_perturb="0")
+            self.assertEqual(response["status"], "success", response)
+        routes = (await mappings.get_mappings())["mappings"]
+        self.assertEqual([(r["source_type"], r["target_type"], r["realtime_sender"]) for r in routes],
+                         [("private", "saved", "user"), ("saved", "private", "user")])
+        await database.add_filter_rule("drop", "blocked")
+
+        def message(peer, mid, text):
+            return Message(id=mid, chat=Chat(id=peer, type=ChatType.PRIVATE), text=Str(text).init([]))
+
+        async def poll(peer, messages):
+            group = next(g for g in await database.get_public_user_mapping_groups() if g["source_id"] == peer)
+            with patch.object(public_poller, "load_public_channel_new_messages", AsyncMock(return_value=messages)):
+                await public_poller.process_public_channel_mapping_group(engine.aiogram_bot, user, group)
+
+        await poll(111, [message(111, 41, "from saved")])
+        await poll(222, [message(222, 42, "echo"), message(222, 43, "blocked"), message(222, 44, "reply")])
+        await poll(111, [message(111, 45, "echo")])
+        self.assertEqual([(c.kwargs["from_chat_id"], c.kwargs["chat_id"], c.kwargs["message_id"])
+                          for c in user.copy_message.await_args_list], [(111, 222, 41), (222, 111, 44)])
+        self.assertEqual([g["last_polled_message_id"] for g in await database.get_public_user_mapping_groups()], [45, 44])
+        await self.bind(333)
+        self.assertEqual(await database.get_public_user_mapping_groups(), [])
+        with database.dialog_scope(333):
+            self.assertIsNone(await database.get_target_msg_id(111, 41, 222))
+            self.assertIsNone(await database.get_target_msg_id(222, 44, -1))
+        await self.bind(111)
+        with database.dialog_scope(111):
+            self.assertEqual(await database.get_target_msg_id(111, 41, 222), 42)
+            self.assertEqual(await database.get_target_msg_id(222, 44, -1), 45)
 
     async def add_saved_rule(self, source=-1001, cursor=0):
         await database.add_channel_mapping(source, -1, source_mode="public_user", source_ref=f"source{abs(source)}", target_type="saved", last_polled_message_id=cursor)

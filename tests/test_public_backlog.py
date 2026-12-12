@@ -6,6 +6,22 @@ from sync_worker.realtime import public_poller
 
 
 class PublicBacklogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dialog_history_is_peer_scoped_and_keeps_album_across_pages(self):
+        from sync_worker.clone.dialog_history import iter_dialog_history
+        from sync_worker.runtime.result import SyncResult
+
+        class User:
+            async def get_chat_history(self, peer, *, offset_id, **options):
+                ids = [11, 18, 23, 50] if offset_id == 10 else [50, 73, 89, 91]
+                for mid in ids:
+                    yield SimpleNamespace(id=mid, chat=SimpleNamespace(id=999 if mid == 18 else peer),
+                        empty=False, service=None, photo=mid == 23, media_group_id="album" if mid in (50, 73) else None)
+
+        with patch.dict("sync_worker.runtime.sync_state", {"stop_requested":False}):
+            groups = [[m.id for m in g] async for g in iter_dialog_history(User(), 222, 10, 89,
+                       {"sync_photo":"0"}, SyncResult())]
+        self.assertEqual(groups, [[11], [50, 73], [89]])
+
     async def test_backlog_over_100_is_read_in_order_without_splitting_album(self):
         class User:
             async def get_chat_history(self, peer, limit=0):

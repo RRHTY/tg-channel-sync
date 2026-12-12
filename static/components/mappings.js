@@ -3,9 +3,12 @@
   const { AppCard, FieldGroup, MappingOptionBadges, EmptyState, HelpHint } = window.TgcsUi;
 const ChannelMapping = {
   props:["mappings", "saveMapping", "updateMapping"],
-  components:{ AppCard, FieldGroup, MappingOptionBadges, EmptyState, HelpHint },
-  data(){ return { source:"", target:"", realtime_sender:"bot", realtime_fallback_to_user:true, realtime_hash_perturb:false, to_saved:false, saving:false, adding:false, editing:null, editForm:{}, actionKey:"" }; },
-  computed:{ mappingCount(){ return this.mappings?.mappings?.length || 0; } },
+  components:{ AppCard, FieldGroup, MappingOptionBadges, EmptyState, HelpHint, ChatEndpoint:window.TgcsUi.ChatEndpoint },
+  data(){ return { source:"", target:"", source_type:"channel", target_type:"channel", realtime_sender:"bot", realtime_fallback_to_user:true, realtime_hash_perturb:false, saving:false, adding:false, editing:null, editForm:{}, actionKey:"" }; },
+  computed:{
+    mappingCount(){ return this.mappings?.mappings?.length || 0; },
+    accountRoute(){ return this.source_type !== "channel" || this.target_type === "private"; },
+  },
   methods:{
     toggleAdd(){
       if(this.saving) return;
@@ -14,16 +17,19 @@ const ChannelMapping = {
     },
     async saveRule(){
       if(this.saving) return;
-      if(!this.source.trim() || (!this.to_saved && !this.target.trim())){
-        this.$emit("log-error", "请填写来源频道和接收频道"); return;
+      if(this.source_type === "saved" && this.target_type === "saved"){
+        this.$emit("log-error", "来源和接收方不能相同"); return;
+      }
+      if((this.source_type !== "saved" && !this.source.trim()) || (this.target_type !== "saved" && !this.target.trim())){
+        this.$emit("log-error", "请填写来源和接收方"); return;
       }
       this.saving = true;
       try {
         const saved = await this.saveMapping(this.source, this.target, {
-          realtime_sender: this.to_saved ? "user" : this.realtime_sender,
+          realtime_sender: this.source_type !== "channel" || this.target_type !== "channel" ? "user" : this.realtime_sender,
           realtime_fallback_to_user: this.realtime_fallback_to_user ? "1" : "0",
-          realtime_hash_perturb: this.realtime_hash_perturb ? "1" : "0",
-          target_type: this.to_saved ? "saved" : "channel",
+          realtime_hash_perturb: !this.accountRoute && this.realtime_hash_perturb ? "1" : "0",
+          source_type: this.source_type, target_type: this.target_type,
         });
         if(saved){ this.source = ""; this.target = ""; this.adding = false; }
       } finally { this.saving = false; }
@@ -56,15 +62,16 @@ const ChannelMapping = {
       <div class="panel-heading"><div class="heading-with-help"><h2 class="panel-title">{{ $t('自动同步') }}</h2><help-hint label="暂停期间的消息怎么办？" text="正在发送的消息不会撤回。用 Telegram 账号读取的公开频道会在恢复后补齐；由机器人接收的消息，需要手动运行历史同步来补齐。"></help-hint></div><div class="workspace-heading-actions"><span class="field-badge field-badge-muted">{{ $t('{count} 条', { count:mappingCount }) }}</span><button type="button" class="mapping-add-toggle" :class="adding ? 'btn-secondary' : 'btn-primary'" :disabled="saving" :aria-expanded="adding" aria-controls="mapping-add-form" @click="toggleAdd"><svg v-if="!adding" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>{{ $t(adding ? '取消添加' : '新增同步') }}</button></div></div>
       <fieldset v-show="adding" id="mapping-add-form" class="mapping-form" :disabled="saving" :aria-busy="saving">
         <div class="form-row">
-          <field-group label="来源频道"><input v-model="source" :disabled="saving" :placeholder="$t('ID、@用户名或 t.me 链接')" class="input-box"></field-group>
-          <field-group :label="to_saved ? '接收位置' : '接收频道'"><input v-if="!to_saved" v-model="target" :disabled="saving" :placeholder="$t('ID、@用户名或 t.me 链接')" class="input-box"><label class="identity-option destination-choice"><input type="checkbox" v-model="to_saved" :disabled="saving">{{ $t('保存到我的 Telegram 收藏夹') }}</label></field-group>
+          <chat-endpoint label="来源" v-model:kind="source_type" v-model="source"></chat-endpoint>
+          <chat-endpoint label="接收方" v-model:kind="target_type" v-model="target"></chat-endpoint>
         </div>
 
         <div class="sync-options">
           <div class="form-stack">
-            <field-group label="用谁发送"><select v-model="realtime_sender" :disabled="to_saved" class="input-box"><option value="bot">{{ $t('机器人') }}</option><option value="user">{{ $t('Telegram 账号') }}</option></select></field-group>
-            <label class="identity-option"><input type="checkbox" v-model="realtime_fallback_to_user">{{ $t('机器人无法读取或发送时，改用 Telegram 账号') }}</label>
-            <label class="identity-option"><input type="checkbox" v-model="realtime_hash_perturb">{{ $t('修改图片和视频的哈希（画面不变）') }}</label>
+            <field-group v-if="!accountRoute && target_type === 'channel'" label="用谁发送"><select v-model="realtime_sender" class="input-box"><option value="bot">{{ $t('机器人') }}</option><option value="user">{{ $t('Telegram 账号') }}</option></select></field-group>
+            <div v-if="accountRoute" class="heading-with-help">{{ $t('Telegram 账号读取') }}<help-hint label="自动同步" text="双向同步请分别添加两个方向。自动同步会跳过已转发到该会话的消息。"></help-hint></div>
+            <label v-if="!accountRoute" class="identity-option"><input type="checkbox" v-model="realtime_fallback_to_user">{{ $t('机器人无法读取或发送时，改用 Telegram 账号') }}</label>
+            <label v-if="!accountRoute" class="identity-option"><input type="checkbox" v-model="realtime_hash_perturb">{{ $t('修改图片和视频的哈希（画面不变）') }}</label>
           </div>
         </div>
         <button @click="saveRule" :disabled="saving" class="btn-primary">{{ $t(saving ? '保存中…' : '添加同步') }}</button>
@@ -80,12 +87,12 @@ const ChannelMapping = {
           <fieldset v-if="editing && editing.source_id === item.source_id && editing.target_id === item.target_id" class="mapping-editor form-stack" :disabled="saving" :aria-busy="saving">
             <div class="form-row"><field-group label="来源备注"><input v-model="editForm.source_title" maxlength="100" class="input-box"></field-group><field-group label="接收方备注"><input v-model="editForm.target_title" maxlength="100" class="input-box"></field-group></div>
             <field-group label="用谁发送"><select v-model="editForm.realtime_sender" :disabled="item.source_mode === 'public_user' || item.target_type === 'saved'" class="input-box"><option value="bot">{{ $t('机器人') }}</option><option value="user">{{ $t('Telegram 账号') }}</option></select></field-group>
-            <label class="identity-option"><input type="checkbox" v-model="editForm.realtime_fallback_to_user">{{ $t('机器人发送失败时，改用 Telegram 账号') }}</label>
-            <label class="identity-option"><input type="checkbox" v-model="editForm.realtime_hash_perturb">{{ $t('修改图片和视频的哈希（画面不变）') }}</label>
+            <label v-if="item.source_mode === 'bot'" class="identity-option"><input type="checkbox" v-model="editForm.realtime_fallback_to_user">{{ $t('机器人发送失败时，改用 Telegram 账号') }}</label>
+            <label v-if="item.source_mode === 'bot'" class="identity-option"><input type="checkbox" v-model="editForm.realtime_hash_perturb">{{ $t('修改图片和视频的哈希（画面不变）') }}</label>
             <div class="inline-actions"><button :disabled="saving" @click="saveEdit">{{ $t(saving ? '保存中…' : '保存修改') }}</button><button :disabled="saving" @click="editing=null">{{ $t('取消') }}</button></div>
           </fieldset>
         </article>
-        <empty-state v-if="!mappingCount" text="选好两个频道，新增消息就会自动复制过去。"></empty-state>
+        <empty-state v-if="!mappingCount" text="选择来源和接收方，自动转发新消息。"></empty-state>
       </div>
     </app-card>
   `

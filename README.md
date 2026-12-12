@@ -18,7 +18,7 @@ Configure Telegram access, mappings and filters, and monitor tasks and logs in y
 
 | 模式 | 用途 |
 | --- | --- |
-| 实时同步 | 将源频道或群组的新消息发送到频道、群组或收藏夹，支持多对多映射 |
+| 自动同步 | 频道、群组、收藏夹、个人和机器人私聊之间转发新消息，支持多对多映射和[私聊双向同步](docs/usage.md#收藏夹与私聊) |
 | API 复制 | 通过辅助账号复制指定范围内的历史消息 |
 | 下载重传 | 下载媒体后重新上传，支持大文件和媒体组 |
 | JSON 导入 | 从 Telegram Desktop 单聊天导出的 `result.json` 和本地媒体恢复消息 |

@@ -1197,6 +1197,11 @@ def group_messages(messages):
 
 
 async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, settings, outcome):
+    if source_id > 0:
+        from .dialog_history import iter_dialog_history
+        async for group in iter_dialog_history(app, source_id, start_id, end_id, settings, outcome):
+            yield group
+        return
     pending_album = []
     for chunk_start in range(start_id, end_id + 1, 100):
         if sync_state["stop_requested"]:
@@ -1224,6 +1229,9 @@ async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, s
         for msg in sorted((item for item in messages if item is not None and not item.empty),
                           key=lambda item: item.id):
             if not chunk_start <= msg.id <= chunk_end:
+                continue
+            # 基础群也共享账号级消息编号，避免读到同一账号的其他会话。
+            if getattr(msg, "chat", None) and msg.chat.id != source_id:
                 continue
             _, sync_key = get_msg_meta(msg, mode)
             if settings.get(sync_key, "1") == "0" and not is_unreadable_media(msg):

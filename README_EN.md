@@ -10,7 +10,7 @@ tg-channel-sync is a self-hosted Telegram channel forwarder and history migratio
 
 | Mode | Purpose |
 | --- | --- |
-| Real-time sync | Forward new messages between multiple source and target channels, with separate rules for each mapping. |
+| Automatic sync | Forward new messages between channels, groups, Saved Messages and private chats with people or bots. For two-way private sync, add a rule in each direction. |
 | API history copy | Copy a selected message range through a signed-in auxiliary Telegram account. |
 | Media re-upload | Download media and upload it to the destination, including large files and media groups. |
 | JSON export restore | Import a single-chat `result.json` export from Telegram Desktop with its local media files. |

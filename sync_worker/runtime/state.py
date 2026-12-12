@@ -187,7 +187,7 @@ def finish_sync_session() -> None:
 
 async def update_state_and_check_skip(source_id, target_id, msg_id, text, force_send=False, owner_user_id=None):
     sync_state["current"] += 1
-    sync_state["current_link"] = f"t.me/c/{str(source_id).replace('-100', '')}/{msg_id}" if source_id else ""
+    sync_state["current_link"] = f"t.me/c/{str(source_id)[4:]}/{msg_id}" if str(source_id).startswith("-100") else ""
     sync_state["current_text"] = text
     if not force_send:
         if await db.get_message_delivery(source_id, msg_id, target_id, owner_user_id=owner_user_id):

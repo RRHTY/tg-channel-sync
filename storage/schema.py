@@ -54,6 +54,7 @@ async def _migrate_channel_mappings(conn: aiosqlite.Connection) -> None:
         # 目标类型判别列："channel"(默认/既有，普通频道/群组) | "saved"(收藏夹/Saved Messages)。
         # saved 目标在 target_id 中存 SAVED_MESSAGES_TARGET_ID(-1) 占位值，避免存真实 own id 产生 stale-id。
         ("target_type", "ALTER TABLE channel_mappings ADD COLUMN target_type TEXT NOT NULL DEFAULT 'channel'"),
+        ("dialog_owner", "ALTER TABLE channel_mappings ADD COLUMN dialog_owner INTEGER NOT NULL DEFAULT 0"),
         ("enabled", "ALTER TABLE channel_mappings ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1"),
         ("source_title", "ALTER TABLE channel_mappings ADD COLUMN source_title TEXT NOT NULL DEFAULT ''"),
         ("target_title", "ALTER TABLE channel_mappings ADD COLUMN target_title TEXT NOT NULL DEFAULT ''"),
@@ -109,11 +110,24 @@ async def _migrate_message_mappings(conn: aiosqlite.Connection) -> None:
 
 async def _ensure_supporting_tables(conn: aiosqlite.Connection) -> None:
     await conn.execute(
+        "CREATE TABLE IF NOT EXISTS dialog_message_mappings ("
+        "owner_user_id INTEGER NOT NULL, source_channel_id INTEGER NOT NULL, source_msg_id INTEGER NOT NULL, "
+        "target_channel_id INTEGER NOT NULL, target_msg_id INTEGER NOT NULL, "
+        "PRIMARY KEY(owner_user_id, source_channel_id, source_msg_id, target_channel_id))"
+    )
+    await conn.execute(
+        "CREATE INDEX IF NOT EXISTS dialog_outputs ON dialog_message_mappings "
+        "(owner_user_id, target_channel_id, target_msg_id)"
+    )
+    await conn.execute(
         "CREATE TABLE IF NOT EXISTS saved_message_mappings ("
         "owner_user_id INTEGER NOT NULL CHECK(owner_user_id > 0), "
         "source_channel_id INTEGER NOT NULL, source_msg_id INTEGER NOT NULL, "
         "target_msg_id INTEGER NOT NULL, "
         "PRIMARY KEY(owner_user_id, source_channel_id, source_msg_id))"
+    )
+    await conn.execute(
+        "CREATE INDEX IF NOT EXISTS saved_outputs ON saved_message_mappings (owner_user_id, target_msg_id)"
     )
     await conn.execute(
         "CREATE TABLE IF NOT EXISTS saved_poll_positions ("

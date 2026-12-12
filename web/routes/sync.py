@@ -1,9 +1,11 @@
 """历史任务提交与停止接口；提交占用和释放保持在同一控制流程中。"""
 import asyncio
 from functools import wraps
+from typing import Annotated, Literal
 from fastapi import BackgroundTasks
 from fastapi import Form
 import database as db
+from services.dialogs import dialog_owner, dialog_session, resolve_dialog
 from services.sync_validation import load_json_export
 from services.sync_validation import validate_sync_request
 from services.sync_services import format_channel_check_error
@@ -43,13 +45,14 @@ def _reserve_history_start(func):
     return guarded
 
 
-async def _run_reserved_sync(sync_func, *args, **kwargs):
+async def _run_reserved_sync(sync_func, *args, account=None, owner=0, **kwargs):
     try:
         if sync_state.get("stop_requested"):
             sync_state["result"] = SyncResult().snapshot(stopped=True)
             return
         sync_state["starting"] = False
-        await sync_func(*args, **kwargs)
+        async with dialog_session(account, owner):
+            await sync_func(*args, **kwargs)
     except asyncio.CancelledError:
         sync_state["result"] = SyncResult().snapshot(stopped=True)
         raise
@@ -78,7 +81,12 @@ async def start_sync(
     hash_perturb: str = Form("0"),
     clone_fallback_to_user: str = Form("1"),
     target_type: str = Form("channel"),
+    source_type: Annotated[Literal["channel", "saved", "private"], Form()] = "channel",
 ):
+    if mode == "json":
+        source_type = "channel"
+    if source_type == "saved":
+        source_id = "me"
     json_media_group_window_seconds = getattr(json_media_group_window_seconds, "default", json_media_group_window_seconds)
     json_data = None
     try:
@@ -109,14 +117,32 @@ async def start_sync(
     if mode == "json" and sender == "user" and not user_ready:
         return {"status": "error", "message": "JSON 导入使用辅助账号发送前，请先完成辅助账号登录"}
 
+    owner = 0
+    account = getattr(loaded_bot_engine, "pyro_user_app", None)
     try:
+        if source_type != "channel" or target_type == "private":
+            owner = dialog_owner(account)
+            sender = "user"
         resolved_source = None
         if mode in {"api", "clone"}:
-            resolved_source = await resolve_chat_id(loaded_bot_engine.aiogram_bot, source_id)
-        if not is_saved_target:
+            if source_type != "channel":
+                resolved_source, _ = await resolve_dialog(account, source_type, source_id)
+                source_id = str(resolved_source)
+            else:
+                resolved_source = await resolve_chat_id(loaded_bot_engine.aiogram_bot, source_id)
+                if isinstance(resolved_source, int) and resolved_source >= -1:
+                    raise ValueError("请在来源类型中选择私聊或收藏夹")
+        if target_type == "private":
+            resolved_target, _ = await resolve_dialog(account, target_type, target_id)
+            target_id = str(resolved_target)
+        elif is_saved_target:
+            resolved_target = owner or None
+        else:
             resolved_target = await resolve_chat_id(loaded_bot_engine.aiogram_bot, target_id)
-            if resolved_source is not None and resolved_source == resolved_target:
-                return {"status": "error", "message": "源频道与目标频道不能相同"}
+            if isinstance(resolved_target, int) and resolved_target >= -1:
+                raise ValueError("请在接收类型中选择私聊或收藏夹")
+        if resolved_source is not None and resolved_source == resolved_target:
+            return {"status": "error", "message": "来源和接收方不能相同"}
     except Exception as exc:
         message = format_channel_check_error(exc)
         await db.add_sys_log("WARNING", f"启动任务失败: {message}")
@@ -143,9 +169,10 @@ async def start_sync(
         force_send == "1",
         json_source_username,
         max(1, int(json_media_group_window_seconds or 3)),
-        hash_perturb == "1",
+        hash_perturb == "1" and not owner,
         clone_fallback_to_user == "1",
         target_type,
+        account=account, owner=owner,
         **({"json_data": json_data} if mode == "json" else {}),
     )
 

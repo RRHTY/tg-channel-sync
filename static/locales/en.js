@@ -1,5 +1,15 @@
 window.TgcsLocales = window.TgcsLocales || {};
 window.TgcsLocales.en = {
+  "来源": "Source",
+  "选择来源和接收方，自动转发新消息。": "Choose a source and destination to forward new messages automatically.",
+  "收藏夹": "Saved Messages",
+  "接收方": "Destination",
+  "频道 / 群组": "Channel / group",
+  "私聊（人 / 机器人）": "Person / bot",
+  "由已登录的 Telegram 账号收发。机器人私聊请先在 Telegram 中启动。": "Uses your signed-in Telegram account. Start a chat with the bot in Telegram first.",
+  "请填写来源和接收方": "Enter a source and destination",
+  "来源和接收方不能相同": "Source and destination must be different",
+  "双向同步请分别添加两个方向。自动同步会跳过已转发到该会话的消息。": "Add a rule for each direction. Automatic sync skips messages already delivered to this chat.",
   "查看说明：{label}": "Help: {label}",
   "公开频道同步": "Public channel sync",
   "保存规则": "Save rule",

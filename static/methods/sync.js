@@ -4,7 +4,8 @@
   const syncParamKeys = ['mode', 'sender', 'source_id', 'target_id', 'start_id', 'end_id', 'json_path', 'json_source_username', 'json_media_group_window_seconds', 'delay', 'force_send', 'hash_perturb', 'clone_fallback_to_user', 'target_type'];
   function cleanSyncParams(value) {
     if (!value || !['api', 'json', 'clone'].includes(value.mode)) return null;
-    return Object.fromEntries(syncParamKeys.filter(key => typeof value[key] === 'string' || (typeof value[key] === 'number' && Number.isFinite(value[key]))).map(key => [key, value[key]]));
+    const source_type = ['saved', 'private'].includes(value.source_type) ? value.source_type : 'channel';
+    return {source_type, ...Object.fromEntries(syncParamKeys.filter(key => typeof value[key] === 'string' || (typeof value[key] === 'number' && Number.isFinite(value[key]))).map(key => [key, value[key]]))};
   }
   const syncMethods = {
     loadSyncPresets() {
@@ -70,7 +71,7 @@
         const submitted = { ...form };
         const payload = api.buildFormData(submitted, {
           valueTransform(value, key) {
-            return value || (key.includes("id") ? "0" : "");
+            return value || (key === "start_id" || key === "end_id" ? "0" : "");
           },
         });
         const res = api.ensureSuccess(await api.postForm("/api/start_sync", payload), "开始同步失败");

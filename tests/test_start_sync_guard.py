@@ -54,6 +54,31 @@ class StartSyncGuardTests(unittest.IsolatedAsyncioTestCase):
         self.worker.assert_awaited_once()
         self.assertFalse(api_sync.sync_state["is_syncing"])
 
+    async def test_account_history_resolves_peers_before_queueing_and_rejects_self_copy(self):
+        user = runtime._get_loaded_or_patched_bot_engine().pyro_user_app
+        user.me = SimpleNamespace(id=111)
+        user.get_chat = AsyncMock(side_effect=lambda peer: SimpleNamespace(
+            id={"person":222, "example_bot":333}.get(peer, peer), first_name="Test"))
+        self.stack.enter_context(patch.object(api_sync.db, "get_mapping_owner_id", return_value=111))
+        for kind, source, target_kind, target, expected in [
+            ("saved", "", "private", "@example_bot", ("111", "333")),
+            ("private", "https://t.me/person", "private", "333", ("222", "333")),
+            ("private", "@person", "private", "222", None),
+            ("saved", "", "saved", "", None),
+        ]:
+            background = BackgroundTasks()
+            result = await api_sync.start_sync(background, mode="clone", sender="bot", source_id=source,
+                target_id=target, source_type=kind, target_type=target_kind, delay=.5, start_id=0, end_id=0,
+                json_path="", json_source_username="", force_send="0", hash_perturb="0", clone_fallback_to_user="1")
+            if expected:
+                self.assertEqual(result["status"], "success", result)
+                await background()
+                self.assertEqual(self.worker.await_args.args[1:4], ("user", *expected))
+            else:
+                self.assertIn("不能相同", result["message"])
+                self.assertEqual(background.tasks, [])
+        self.resolve.assert_not_awaited()
+
     async def test_failed_validation_releases_reservation(self):
         self.resolve.side_effect = ValueError("bad channel")
         self.assertEqual((await self.start(BackgroundTasks()))["status"], "error")

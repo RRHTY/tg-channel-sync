@@ -23,26 +23,27 @@ async def add_channel_mapping(
     source_ref: str = "",
     last_polled_message_id: int = 0,
     target_type: str = "channel",
+    dialog_owner: int = 0,
 ):
     realtime_sender = "user" if str(realtime_sender).strip() == "user" else "bot"
     source_mode = "public_user" if str(source_mode).strip() == "public_user" else "bot"
     source_ref = str(source_ref or "").strip().lstrip("@")
-    target_type = "saved" if str(target_type or "").strip() == "saved" else "channel"
+    target_type = target_type if target_type in ("saved", "private") else "channel"
     saved_target = target_id == -1
     owner_id = _require_saved_owner(get_mapping_owner_id(-1)) if saved_target else 0
     cursor = max(0, int(last_polled_message_id or 0))
     sql = (
         "INSERT INTO channel_mappings "
         "(source_id, target_id, realtime_sender, realtime_fallback_to_user, realtime_hash_perturb, "
-        "source_mode, source_ref, last_polled_message_id, target_type) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "source_mode, source_ref, last_polled_message_id, target_type, dialog_owner) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(source_id, target_id) DO UPDATE SET "
         "realtime_sender = excluded.realtime_sender, "
         "realtime_fallback_to_user = excluded.realtime_fallback_to_user, "
         "realtime_hash_perturb = excluded.realtime_hash_perturb, "
         "source_mode = excluded.source_mode, "
         "source_ref = excluded.source_ref, "
-        "target_type = excluded.target_type"
+        "target_type = excluded.target_type, dialog_owner = excluded.dialog_owner"
     )
     params = (
         source_id,
@@ -54,6 +55,7 @@ async def add_channel_mapping(
         source_ref,
         0 if saved_target else cursor,
         target_type,
+        dialog_owner,
     )
 
     async def action(conn: aiosqlite.Connection):
@@ -104,12 +106,20 @@ async def update_channel_mapping(source_id: int, target_id: int, **changes) -> N
                        tuple(value for _, value in fields) + (source_id, target_id), commit=True)
 
 
-async def would_create_channel_mapping_cycle(source_id: int, target_id: int) -> bool:
+async def would_create_channel_mapping_cycle(source_id: int, target_id: int, *, dialog_owner=0) -> bool:
+    # 图内收藏夹统一使用 -1。仅允许两个账号会话直接互转，其他环仍拒绝。
+    if dialog_owner and source_id == dialog_owner:
+        source_id = -1
     if source_id == target_id:
         return True
-    rows = await _fetchall("SELECT source_id, target_id FROM channel_mappings")
+    rows = await _fetchall("SELECT source_id, target_id, dialog_owner FROM channel_mappings")
     adjacency: dict[int, set[int]] = {}
-    for current_source, current_target in rows:
+    for current_source, current_target, owner in rows:
+        if owner and current_source == owner:
+            current_source = -1
+        if (owner and owner == dialog_owner and source_id >= -1 and target_id >= -1
+                and (current_source, current_target) == (target_id, source_id)):
+            continue
         adjacency.setdefault(current_source, set()).add(current_target)
 
     stack = [target_id]
@@ -160,7 +170,7 @@ async def get_all_channel_mappings() -> list:
     return await _fetchall(
         "SELECT cm.source_id, cm.target_id, realtime_sender, realtime_fallback_to_user, realtime_hash_perturb, "
         "source_mode, cm.source_ref, CASE WHEN cm.target_id = -1 THEN COALESCE(sp.last_polled_message_id, 0) "
-        "ELSE cm.last_polled_message_id END, target_type, enabled, source_title, target_title "
+        "ELSE cm.last_polled_message_id END, target_type, enabled, source_title, target_title, dialog_owner "
         "FROM channel_mappings cm LEFT JOIN saved_poll_positions sp "
         "ON cm.target_id = -1 AND sp.owner_user_id = ? AND sp.source_id = cm.source_id AND sp.source_ref = cm.source_ref "
         "ORDER BY cm.target_id, cm.source_id", (get_mapping_owner_id(-1),),
@@ -172,22 +182,23 @@ async def get_public_user_mapping_groups() -> list[dict]:
     rows = await _fetchall(
         "SELECT cm.source_id, cm.source_ref, target_id, realtime_sender, realtime_fallback_to_user, "
         "realtime_hash_perturb, CASE WHEN target_id = -1 THEN COALESCE(sp.last_polled_message_id, 0) "
-        "ELSE cm.last_polled_message_id END, target_type "
+        "ELSE cm.last_polled_message_id END, target_type, dialog_owner "
         "FROM channel_mappings cm LEFT JOIN saved_poll_positions sp "
         "ON cm.target_id = -1 AND sp.owner_user_id = ? AND sp.source_id = cm.source_id AND sp.source_ref = cm.source_ref "
         "WHERE source_mode = 'public_user' AND cm.source_ref != '' AND enabled = 1 "
-        "ORDER BY cm.source_id, target_id", (owner_id,),
+        "AND cm.dialog_owner IN (0, ?) ORDER BY cm.source_id, target_id", (owner_id, owner_id),
     )
-    groups: dict[tuple[int, str], dict] = {}
+    groups: dict[tuple[int, str, int], dict] = {}
     for row in rows:
         source_id, source_ref = row[0], row[1] or ""
         group = groups.setdefault(
-            (source_id, source_ref),
+            (source_id, source_ref, row[8]),
             {
                 "source_id": source_id,
                 "source_ref": source_ref,
                 "last_polled_message_id": int(row[6] or 0),
                 "mappings": [],
+                **({"dialog_owner": row[8]} if row[8] else {}),
             },
         )
         group["last_polled_message_id"] = min(group["last_polled_message_id"], int(row[6] or 0))

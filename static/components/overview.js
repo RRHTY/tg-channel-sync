@@ -14,7 +14,7 @@ const SetupWizard = {
 
 const StatusOverview = {
   props:["appInfo","status"],
-  computed:{ modeLabel(){ return {api:'API复制', clone:'下载重传', json:'导入聊天记录', public:'公开频道同步'}[String(this.status.mode || '').toLowerCase()] || ''; } },
+  computed:{ modeLabel(){ return {api:'API复制', clone:'下载重传', json:'导入聊天记录', public:'公开频道同步', dialog:'自动同步'}[String(this.status.mode || '').toLowerCase()] || ''; } },
   methods:{ tone(v){ if(["已连接","已登录","运行中"].includes(v)) return "status-tone-positive"; if(["初始化中","连接超时","等待验证码","等待两步验证","需要登录"].includes(v)) return "status-tone-warning"; if(["启动失败","未配置"].includes(v)) return "status-tone-negative"; return "status-tone-info"; } },
   template:`<section class="status-grid" :aria-label="$t('连接与任务状态')">
     <div class="status-card" :class="tone(appInfo.bot.status)"><div class="status-label">{{ $t('机器人') }}</div><div class="status-value">{{ $t(appInfo.bot.status || '未配置') }}</div><div v-if="appInfo.bot.name" class="status-detail">{{ appInfo.bot.name }}</div></div>

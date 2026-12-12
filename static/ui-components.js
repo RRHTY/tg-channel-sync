@@ -65,6 +65,29 @@ const FieldGroup = {
   </div>`,
 };
 
+const ChatEndpoint = {
+  components: { FieldGroup },
+  props: ["label", "kind", "modelValue"],
+  emits: ["update:kind", "update:modelValue"],
+  methods: {
+    selectKind(kind) {
+      this.$emit("update:modelValue", "");
+      this.$emit("update:kind", kind);
+    },
+  },
+  template: `<field-group :label="label" :hint="kind === 'private' ? '由已登录的 Telegram 账号收发。机器人私聊请先在 Telegram 中启动。' : ''">
+    <div class="chat-endpoint">
+      <select class="input-box" :value="kind" @change="selectKind($event.target.value)">
+        <option value="channel">{{ $t('频道 / 群组') }}</option>
+        <option value="saved">{{ $t('收藏夹') }}</option>
+        <option value="private">{{ $t('私聊（人 / 机器人）') }}</option>
+      </select>
+      <input v-if="kind !== 'saved'" class="input-box" :value="modelValue" :aria-label="$t(label) + ' · ' + $t('ID、@用户名或 t.me 链接')"
+        :placeholder="$t('ID、@用户名或 t.me 链接')" @input="$emit('update:modelValue', $event.target.value)">
+    </div>
+  </field-group>`,
+};
+
 const FieldBadge = {
   props: ["text", "tone"],
   template: `<span
@@ -312,6 +335,7 @@ const LanguageMenu = {
 };
 
 window.TgcsUi = {
+  ChatEndpoint,
   HelpHint,
   LanguageSelect,
   LanguageMenu,

@@ -2,15 +2,15 @@
 (() => {
   const { FieldGroup, SenderIdentityOptions, HelpHint } = window.TgcsUi;
 const SyncPanel = {
-  components:{ FieldGroup, SenderIdentityOptions, HelpHint },
+  components:{ FieldGroup, SenderIdentityOptions, HelpHint, ChatEndpoint:window.TgcsUi.ChatEndpoint },
   props:["status","form","stopping","starting","userAuth","hasLastParams","connected","presets"],
   data(){ return { hashPerturbByMode:{ clone:null, json:null }, presetName:'', selectedPreset:'' }; },
   computed:{
-    modeLabel(){ return {api:'API复制', clone:'下载重传', json:'导入聊天记录', public:'公开频道同步'}[String(this.status.mode || '').toLowerCase()] || ''; },
-    supportsSenderOptions(){ return (this.form.mode === "json" || this.form.mode === "clone") && this.form.target_type !== "saved"; },
+    modeLabel(){ return {api:'API复制', clone:'下载重传', json:'导入聊天记录', public:'公开频道同步', dialog:'自动同步'}[String(this.status.mode || '').toLowerCase()] || ''; },
+    supportsSenderOptions(){ return (this.form.mode === "json" || (this.form.mode === "clone" && this.form.source_type === "channel")) && this.form.target_type === "channel"; },
     supportsHashPerturb(){ return this.form.mode === "json" || this.form.mode === "clone"; },
     modeHint(){ return { api:"通过 Telegram API 复制旧消息，无需下载文件。", clone:"下载文件后重新上传，可修改图片和视频的哈希（文件指纹）。", json:"导入 Telegram 电脑版导出的聊天记录。" }[this.form.mode]; },
-    requiresAccount(){ return this.form.mode !== "json" || this.form.sender === "user" || this.form.target_type === "saved"; },
+    requiresAccount(){ return this.form.mode !== "json" || this.form.sender === "user" || this.form.target_type !== "channel"; },
     accountInitializing(){ return this.requiresAccount && this.userAuth?.status === "initializing"; },
     needsLogin(){ return this.requiresAccount && !this.accountInitializing && this.userAuth?.status !== "authorized"; }
   },
@@ -38,8 +38,11 @@ const SyncPanel = {
       <div class="mode-controls"><div class="mode-switch" :aria-label="$t('同步模式')"><button type="button" @click="selectMode('json')" class="mode-button" :class="{ 'mode-button-active': form.mode === 'json' }">{{ $t('JSON 导入') }}</button><button type="button" @click="selectMode('api')" class="mode-button" :class="{ 'mode-button-active': form.mode === 'api' }">{{ $t('API复制') }}</button><button type="button" @click="selectMode('clone')" class="mode-button" :class="{ 'mode-button-active': form.mode === 'clone' }">{{ $t('下载重传') }}</button></div><help-hint label="同步模式" :text="modeHint"></help-hint></div>
       <p v-if="accountInitializing" class="text-sm text-gray-500" role="status">{{ $t('正在连接 Telegram 账号，请稍候…') }}</p>
       <p v-else-if="needsLogin" class="inline-warning">{{ $t('请先登录 Telegram 账号才能使用此功能。') }}<button type="button" class="text-action" @click="$emit('open-settings')">{{ $t('前往设置登录') }}</button></p>
-      <div class="sync-basics"><div v-if="form.mode !== 'json'" class="form-row"><field-group label="来源频道"><input v-model="form.source_id" :placeholder="$t('ID 或 t.me 链接')" class="input-box"></field-group><field-group :label="form.target_type === 'saved' ? '接收位置' : '接收频道'"><input v-if="form.target_type !== 'saved'" v-model="form.target_id" :placeholder="$t('ID 或 t.me 链接')" class="input-box"><label class="choice-card destination-choice"><input type="checkbox" v-model="form.target_type" true-value="saved" false-value="channel"><span class="choice-title">{{ $t('保存到我的 Telegram 收藏夹') }}</span></label></field-group></div>
-      <div v-else class="form-surface"><field-group :label="form.target_type === 'saved' ? '接收位置' : '接收频道'"><input v-if="form.target_type !== 'saved'" v-model="form.target_id" :placeholder="$t('ID 或 t.me 链接')" class="input-box"><label class="choice-card destination-choice"><input type="checkbox" v-model="form.target_type" true-value="saved" false-value="channel"><span class="choice-title">{{ $t('保存到我的 Telegram 收藏夹') }}</span></label></field-group><field-group label="JSON 文件路径" hint="填写运行本程序的电脑上的文件路径，图片和视频不要移出导出文件夹。Docker 用户请填写容器内路径。"><input v-model="form.json_path" :placeholder="$t('例如 D:/Export/result.json')" class="input-box font-mono text-sm"></field-group></div>
+      <div class="sync-basics"><div class="form-row">
+        <chat-endpoint v-if="form.mode !== 'json'" label="来源" v-model:kind="form.source_type" v-model="form.source_id"></chat-endpoint>
+        <field-group v-else label="JSON 文件路径" hint="填写运行本程序的电脑上的文件路径，图片和视频不要移出导出文件夹。Docker 用户请填写容器内路径。"><input v-model="form.json_path" :placeholder="$t('例如 D:/Export/result.json')" class="input-box font-mono text-sm"></field-group>
+        <chat-endpoint label="接收方" v-model:kind="form.target_type" v-model="form.target_id"></chat-endpoint>
+      </div>
 
       </div><div v-if="form.mode === 'api' || form.mode === 'clone'" class="form-row sync-range"><field-group label="起始消息 ID"><input v-model="form.start_id" type="number" min="0" :placeholder="$t('留空：从头开始')" class="input-box"></field-group><field-group label="结束消息 ID"><input v-model="form.end_id" type="number" min="0" :placeholder="$t('留空：直到最新')" class="input-box"></field-group></div>
       <div class="sync-options"><div class="form-surface">

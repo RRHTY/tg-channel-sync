@@ -21,12 +21,6 @@ class LogUiConfigTests(unittest.TestCase):
         self.assertIn('@export-sys-logs="exportSystemLogs"', content)
         self.assertIn('@export-msg-logs="exportMessageLogs"', content)
 
-    def test_saved_messages_target_hides_channel_inputs(self):
-        content = read_frontend_script('app.js')
-
-        self.assertIn('v-if="!to_saved" v-model="target"', content)
-        self.assertEqual(content.count('v-if="form.target_type !== \'saved\'"'), 2)
-
     def test_sync_options_are_available_without_expanding_a_panel(self):
         app_content = read_frontend_script('app.js')
         self.assertNotIn('更多选项', app_content)

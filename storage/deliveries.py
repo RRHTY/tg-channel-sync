@@ -49,6 +49,13 @@ async def save_msg_mapping(
             + " INTO saved_message_mappings (owner_user_id, source_channel_id, source_msg_id, target_msg_id) VALUES (?, ?, ?, ?)"
         )
         mapping_params = (owner_id, source_channel_id, source_msg_id, target_msg_id)
+    elif owner_id:
+        sql = (
+            ("INSERT OR REPLACE" if overwrite else "INSERT OR IGNORE")
+            + " INTO dialog_message_mappings (owner_user_id, source_channel_id, source_msg_id, target_channel_id, target_msg_id) "
+            "VALUES (?, ?, ?, ?, ?)"
+        )
+        mapping_params = (owner_id, source_channel_id, source_msg_id, target_channel_id, target_msg_id)
     else:
         mapping_params = (source_channel_id, source_msg_id, target_channel_id, target_msg_id, sender_identity)
     async def action(conn: aiosqlite.Connection):
@@ -167,6 +174,13 @@ async def release_message_delivery(
 
 
 async def get_target_msg_id(source_channel_id: int, source_msg_id: int, target_channel_id: int) -> int | None:
+    if target_channel_id != -1 and (owner := get_mapping_owner_id(target_channel_id)):
+        row = await _fetchone(
+            "SELECT target_msg_id FROM dialog_message_mappings WHERE owner_user_id = ? "
+            "AND source_channel_id = ? AND source_msg_id = ? AND target_channel_id = ?",
+            (owner, source_channel_id, source_msg_id, target_channel_id),
+        )
+        return row[0] if row else None
     if target_channel_id == -1:
         owner_id = get_mapping_owner_id(-1)
         if owner_id <= 0:
@@ -199,13 +213,28 @@ async def get_all_target_msg_mappings(source_channel_id: int, source_msg_id: int
 
 
 async def is_message_synced(source_channel_id: int, source_msg_id: int, target_channel_id: int) -> bool:
-    if target_channel_id == -1:
+    if target_channel_id == -1 or get_mapping_owner_id(target_channel_id):
         return await get_target_msg_id(source_channel_id, source_msg_id, target_channel_id) is not None
     row = await _fetchone(
         "SELECT 1 FROM message_mappings WHERE source_channel_id = ? AND source_msg_id = ? AND target_channel_id = ?",
         (source_channel_id, source_msg_id, target_channel_id),
     )
     return row is not None
+
+
+async def get_dialog_output_ids(owner, peer, first_id, last_id):
+    """一次范围查询排除程序已投递的消息，双向规则不会回传或串到其他私聊。"""
+    if peer == owner:
+        rows = await _fetchall(
+            "SELECT target_msg_id FROM saved_message_mappings WHERE owner_user_id = ? AND target_msg_id BETWEEN ? AND ?",
+            (owner, first_id, last_id),
+        )
+    else:
+        rows = await _fetchall(
+            "SELECT target_msg_id FROM dialog_message_mappings WHERE owner_user_id = ? AND target_channel_id = ? "
+            "AND target_msg_id BETWEEN ? AND ?", (owner, peer, first_id, last_id),
+        )
+    return {row[0] for row in rows}
 
 
 async def delete_message_mappings_for_target(target_channel_id: int) -> None:

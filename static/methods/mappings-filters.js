@@ -51,7 +51,9 @@
     },
     useMapping(item) {
       if (this.syncStatus.is_syncing || this.syncStarting) return this.showToast("请等待当前任务结束");
-      Object.assign(this.syncForm, { mode: "api", source_id: String(item.source_id), target_id: String(item.target_id), target_type: item.target_type, force_send: "0" });
+      Object.assign(this.syncForm, { mode: "api", source_type: item.source_type || "channel",
+        source_id: item.source_type === "saved" ? "" : String(item.source_id),
+        target_id: item.target_type === "saved" ? "" : String(item.target_id), target_type: item.target_type, force_send: "0" });
       this.selectWorkspace("history");
       this.$nextTick(() => {
         document.querySelector("#history-sync .sync-range input")?.focus({ preventScroll: true });

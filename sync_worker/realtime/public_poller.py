@@ -4,6 +4,7 @@ import asyncio
 
 import database as db
 from app_config import get_config
+from services.dialogs import dialog_session
 from services.sync_services import (
     begin_saved_messages_operation,
     finish_saved_messages_operation,
@@ -87,6 +88,11 @@ async def _process_public_target(
 
 
 async def process_public_channel_mapping_group(bot, user_app, group: dict):
+    async with dialog_session(user_app, group.get("dialog_owner")):
+        await _poll_group(bot, user_app, group)
+
+
+async def _poll_group(bot, user_app, group):
     from sync_worker.clone.process import group_messages
     from sync_worker.runtime import sync_state
 
@@ -99,17 +105,27 @@ async def process_public_channel_mapping_group(bot, user_app, group: dict):
     if not messages:
         return
 
+    owner = group.get("dialog_owner")
+    ignored = set()
+    if owner:
+        from sync_worker.clone.dialog_history import dialog_message_allowed
+        settings = await db.get_all_settings()
+        if source_id > 0:
+            ignored = await db.get_dialog_output_ids(owner, source_id, messages[0].id, messages[-1].id)
+        ignored.update(msg.id for msg in messages if not dialog_message_allowed(msg, source_id, settings))
+
     sync_cfg = get_config().get("sync", {})
     include_external_source_header = bool(sync_cfg.get("add_external_source_header", False))
     source_username_override = "" if source_ref.lstrip("-").isdigit() else source_ref
     previous_mode = sync_state.get("mode", "")
-    sync_state["mode"] = "PUBLIC"
+    sync_state["mode"] = "DIALOG" if owner else "PUBLIC"
     paused_targets = set()
     try:
         for message_group in group_messages(messages):
             if sync_state.get("is_syncing") or not message_group:
                 return
             group_max_id = max(int(getattr(item, "id", 0) or 0) for item in message_group)
+            selected = [msg for msg in message_group if msg.id not in ignored] if owner else message_group
             for target_mapping in group["mappings"]:
                 target_id = int(target_mapping["target_id"])
                 if target_id in paused_targets:
@@ -132,18 +148,18 @@ async def process_public_channel_mapping_group(bot, user_app, group: dict):
                         continue
                     if group_max_id <= int(target_mapping.get("last_polled_message_id", last_message_id)):
                         continue
-                    result = await _process_public_target(
+                    result = "skipped" if not selected else await _process_public_target(
                         bot,
                         user_app,
                         source_id,
                         target_mapping,
-                        message_group,
+                        selected,
                         include_external_source_header,
                         source_username_override,
                     )
                     if result not in PROCESSED_SYNC_RESULTS:
                         raise RuntimeError(
-                            f"公开频道消息处理未完成: source={source_id} target={target_id} group_max_id={group_max_id} result={result}"
+                            f"轮询消息处理未完成: source={source_id} target={target_id} group_max_id={group_max_id} result={result}"
                         )
                     await db.update_public_user_poll_position(source_id, source_ref, group_max_id, target_id=target_id)
                 finally:
@@ -164,7 +180,7 @@ async def poll_public_user_channel_mappings(bot_factory, user_factory):
                 try:
                     await process_public_channel_mapping_group(bot_factory(), user_app, group)
                 except Exception as exc:
-                    await db.add_sys_log("WARNING", f"公开频道轮询失败 @{group.get('source_ref', '')}: {exc}")
+                    await db.add_sys_log("WARNING", f"会话轮询失败 {group.get('source_ref', '')}: {exc}")
             await asyncio.sleep(interval)
         except asyncio.CancelledError:
             raise

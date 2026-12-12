@@ -1,14 +1,29 @@
 """收藏夹账号归属与旧断点接管；只允许已验证账号继承自己的记录。"""
 from __future__ import annotations
 import aiosqlite
+from contextlib import contextmanager
+from contextvars import ContextVar
 from storage import state
 from storage.connection import (
     _run_in_db,
 )
 
 
+_dialog_owner = ContextVar("dialog_owner", default=0)
+
+
+@contextmanager
+def dialog_scope(owner_id):
+    # 私聊消息 ID 只在当前账号内有效，不能与并行的 Bot 投递共用去重记录。
+    token = _dialog_owner.set(owner_id)
+    try:
+        yield
+    finally:
+        _dialog_owner.reset(token)
+
+
 def get_mapping_owner_id(target_channel_id: int) -> int:
-    return state._saved_message_account_id if target_channel_id == -1 else 0
+    return state._saved_message_account_id if target_channel_id == -1 else _dialog_owner.get()
 
 
 def clear_saved_message_account() -> None:
@@ -17,7 +32,7 @@ def clear_saved_message_account() -> None:
 
 
 def _delivery_owner_id(target_channel_id: int, owner_user_id: int | None) -> int:
-    if target_channel_id != -1:
+    if target_channel_id != -1 and not _dialog_owner.get():
         return 0
     return get_mapping_owner_id(target_channel_id) if owner_user_id is None else int(owner_user_id)
 
