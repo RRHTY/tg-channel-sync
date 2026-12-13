@@ -1,8 +1,9 @@
 """辅助账号会话生命周期；完成身份验证与收藏夹绑定后才发布客户端。"""
 import time
-from pyrogram import Client
+from pyrogram import Client as PyrogramClient
 from pyrogram import raw
 from pyrogram.errors import SessionPasswordNeeded
+from pyrogram.session import Session
 import database as db
 from app_paths import pyrogram_user_session_base
 from services.sync_services import begin_saved_messages_account_switch
@@ -14,6 +15,17 @@ from telegram_runtime.config import (
     _proxy_config,
     has_user_api_credentials,
 )
+
+
+class Client(PyrogramClient):
+    async def invoke(self, query, retries=Session.MAX_RETRIES, timeout=Session.WAIT_TIMEOUT, sleep_threshold=None):
+        # API 复制时短限速也交给投递层，避免 SDK 内部静默等待时中断留下发送记录。
+        if sync_state["is_syncing"] and sync_state["mode"] == "API" and isinstance(query, (
+            raw.functions.messages.SendMessage, raw.functions.messages.SendMedia,
+            raw.functions.messages.SendMultiMedia, raw.functions.messages.ForwardMessages,
+        )):
+            sleep_threshold = 0
+        return await super().invoke(query, retries, timeout, sleep_threshold)
 
 
 def describe_user_client(client, fallback: str = "辅助账号") -> str:

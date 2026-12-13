@@ -5,9 +5,12 @@ import os
 import sqlite3
 from collections.abc import Awaitable, Callable
 
+from pyrogram.errors import BadRequest, FloodPremiumWait, FloodWait, Forbidden, SlowmodeWait
+
 import database as db
 from services.message_senders import SentResult, sender_identity
 from app_paths import temp_dir
+from .flood_wait import wait_for_flood
 
 
 TEMP_DIR = str(temp_dir())
@@ -103,16 +106,30 @@ class DeliveryGuard:
             raise SyncDeliveryPendingError(self.source_id, self.target_id, self.msg_ids)
         if self._has_result:
             return self._result
-        if not self._prepared:
+        while True:
+            if not self._prepared:
+                try:
+                    await db.prepare_message_delivery(
+                        self.source_id, self.target_id, self.msg_ids,
+                        force=self.force_send, owner_user_id=self.owner_user_id,
+                    )
+                except db.MessageDeliveryPendingError as exc:
+                    raise SyncDeliveryPendingError(exc.source_id, exc.target_id, exc.msg_ids) from exc
+                self._prepared = True
             try:
-                await db.prepare_message_delivery(
-                    self.source_id, self.target_id, self.msg_ids,
-                    force=self.force_send, owner_user_id=self.owner_user_id,
-                )
-            except db.MessageDeliveryPendingError as exc:
-                raise SyncDeliveryPendingError(exc.source_id, exc.target_id, exc.msg_ids) from exc
-            self._prepared = True
-        self._result = await action()
+                self._result = await action()
+                break
+            except (FloodWait, FloodPremiumWait, SlowmodeWait) as exc:
+                # JSON 长文本按分段自行重试，不能从头重发已送达的部分。
+                if client is None and sync_state["mode"] == "JSON":
+                    raise
+                # 明确未送达，先撤销占位；等待期间停止或退出也能从此处续传。
+                await self.release()
+                await wait_for_flood(max(1, int(exc.value)), self.msg_ids[0], sync_state)
+            except (BadRequest, Forbidden):
+                if client is not None:
+                    await self.release()
+                raise
         if isinstance(self._result, SentResult):
             self.sender_identity = self._result.sender_identity
             self._result = self._result.value

@@ -370,14 +370,19 @@ def is_temporary_network_error(exc: Exception) -> bool:
 
 async def safe_execute(coro, sync_state: dict):
     task = asyncio.create_task(coro)
-    while not task.done():
-        if sync_state.get("stop_requested"):
-            task.cancel()
-            raise Exception("STOP_REQUESTED")
-        await asyncio.sleep(0.2)
     try:
+        while not task.done():
+            if sync_state.get("stop_requested"):
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                raise Exception("STOP_REQUESTED")
+            await asyncio.sleep(0.2)
         return await task
     except asyncio.CancelledError as exc:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
         raise Exception("STOP_REQUESTED") from exc
 
 

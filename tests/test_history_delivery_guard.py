@@ -2,6 +2,7 @@ from storage import connection as db_connection
 from storage import schema as db_schema
 from storage import state as db_state
 import sqlite3
+import asyncio
 import tempfile
 import unittest
 from contextlib import ExitStack
@@ -10,7 +11,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import database
+from pyrogram import raw
+from pyrogram.errors import BadRequest, FloodWait
+from telegram_runtime import user_auth
 from sync_worker.clone import process as history
+from sync_worker.runtime import flood_wait
+from sync_worker.runtime.result import SyncResult
 
 
 class HistoryDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
@@ -54,6 +60,63 @@ class HistoryDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
     def messages(self):
         return [SimpleNamespace(id=i, text=None, caption=None, photo=SimpleNamespace(file_id=f"photo-{i}"))
                 for i in (1, 2)]
+
+    async def test_album_flood_wait_retries_same_group_without_advancing(self):
+        history.sync_state["is_syncing"] = True
+        delivered = [SimpleNamespace(id=i) for i in (901, 902)]
+        app = SimpleNamespace(send_media_group=AsyncMock(side_effect=[FloodWait(1715), FloodWait(2), delivered]))
+        outcome = SyncResult()
+        countdown = []
+
+        async def observe(seconds):
+            if seconds:
+                countdown.append(history.sync_state["current_text"])
+                for mid in (1, 2):
+                    self.assertIsNone(await database.get_message_delivery(10, mid, 20))
+
+        with patch.object(flood_wait, "monotonic", side_effect=[0, 0, 1714, 1715, 1715, 1715, 1717]), \
+             patch.object(history.asyncio, "sleep", observe):
+            await history.sync_media_group("api", "user", app, app, 10, 20, self.messages(), 0, False, outcome=outcome)
+        self.assertEqual(countdown, [f"Telegram 发送限速，{n} 秒后重试消息 1" for n in (1715, 1, 2)])
+        self.assertEqual((outcome.sent, outcome.failed, history.sync_state["current"]), (2, 0, 2))
+        self.assertEqual(app.send_media_group.await_count, 3)
+        self.assertEqual([await database.get_target_msg_id(10, i, 20) for i in (1, 2)], [901, 902])
+
+    async def test_api_sends_expose_short_waits_without_changing_reads(self):
+        client = user_auth.Client.__new__(user_auth.Client)
+        history.sync_state["is_syncing"] = True
+        with patch.object(user_auth.PyrogramClient, "invoke", AsyncMock()) as invoke:
+            for request, threshold in [(raw.functions.messages.SendMultiMedia, 0),
+                                       (raw.functions.messages.SendMedia, 0),
+                                       (raw.functions.messages.GetHistory, 60)]:
+                await client.invoke(request.__new__(request), sleep_threshold=60)
+                self.assertEqual(invoke.await_args.args[-1], threshold)
+
+    async def test_stop_during_flood_wait_releases_single_and_allows_normal_resume(self):
+        app = SimpleNamespace(copy_message=AsyncMock(side_effect=[FloodWait(120), SimpleNamespace(id=901)]))
+        async def stop(_):
+            history.sync_state["stop_requested"] = True
+
+        args = ("api", "user", app, app, 10, 20, self.messages()[0], 0, False)
+        with patch.object(history.asyncio, "sleep", stop), self.assertRaises(asyncio.CancelledError):
+            await history.sync_single_message(*args)
+        self.assertIsNone(await database.get_message_delivery(10, 1, 20))
+        self.assertEqual(app.copy_message.await_count, 1)
+        history.sync_state["stop_requested"] = False
+        self.assertEqual(await history.sync_single_message(*args), "sent_mapped")
+
+    async def test_stop_during_interval_preserves_rejected_album_count(self):
+        app = SimpleNamespace(send_media_group=AsyncMock(side_effect=BadRequest("MEDIA_INVALID")))
+        outcome = SyncResult()
+        async def stop(_):
+            history.sync_state["stop_requested"] = True
+
+        with patch.object(history.asyncio, "sleep", stop):
+            await history.sync_media_group("api", "user", app, app, 10, 20, self.messages(), 5, False, outcome=outcome)
+        self.assertEqual(outcome.failed, 2)
+        self.assertEqual(app.send_media_group.await_count, 1)
+        for mid in (1, 2):
+            self.assertIsNone(await database.get_message_delivery(10, mid, 20))
 
     async def test_single_topics_keeps_receipt_and_second_run_does_not_send(self):
         app = SimpleNamespace(copy_message=AsyncMock(side_effect=TypeError("Messages.__init__ missing topics")))

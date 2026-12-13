@@ -6,6 +6,7 @@ from aiogram.types import FSInputFile
 from aiogram.types import InputMediaVideo as AioVideo
 from aiogram.types import ReplyParameters
 from pyrogram.enums import ParseMode
+from pyrogram.errors import BadRequest, Forbidden
 from pyrogram.methods.messages.copy_media_group import CopyMediaGroup
 
 import bot_engine
@@ -83,6 +84,7 @@ SYNC_RESULT_SENT_MAPPED = "sent_mapped"
 SYNC_RESULT_SENT_UNMAPPED = "sent_unmapped"
 SYNC_RESULT_SKIPPED = "skipped"
 SYNC_RESULT_FAILED = "failed"
+SYNC_RESULT_STOPPED = "stopped"
 
 
 class _UnconfirmedSendResultError(RuntimeError):
@@ -558,7 +560,7 @@ async def sync_single_message(
                             continue
                         await asyncio.sleep(2)
                 if not file_path or sync_state["stop_requested"]:
-                    return SYNC_RESULT_FAILED
+                    return SYNC_RESULT_STOPPED if sync_state["stop_requested"] else SYNC_RESULT_FAILED
 
                 file_path = await prepare_media_for_send(file_path, msg_type, msg.id, hash_perturb)
                 file_size = os.path.getsize(file_path)
@@ -703,7 +705,7 @@ async def sync_single_message(
                     except Exception:
                         pass
                 if sent_id is None:
-                    return SYNC_RESULT_FAILED
+                    return SYNC_RESULT_STOPPED if sync_state["stop_requested"] else SYNC_RESULT_FAILED
 
         if not isinstance(sent_id, int) or sent_id <= 0:
             await delivery.mark_unconfirmed("发送未返回有效目标消息 ID")
@@ -727,7 +729,7 @@ async def sync_single_message(
         if isinstance(exc, SyncNetworkRetryExhaustedError):
             raise
         if sync_state["stop_requested"]:
-            return SYNC_RESULT_FAILED
+            return SYNC_RESULT_STOPPED
         await log_sync_error(f"单条同步异常 ID {msg.id}", exc)
         result = SYNC_RESULT_FAILED
 
@@ -793,7 +795,8 @@ async def sync_media_group(
                 mode, sender, app, bot, source_id, target_id, pending, safe_delay, force_send,
                 **common_kwargs,
             )
-    if outcome is not None and (result != SYNC_RESULT_FAILED or not sync_state.get("stop_requested")):
+    # 发送结果在间隔等待前已经确定，不能因等待期间点击停止而漏计失败。
+    if outcome is not None and result != SYNC_RESULT_STOPPED:
         outcome.record(result, len(pending))
     return result
 
@@ -882,6 +885,8 @@ async def _send_media_group(
                     await delivery.release()
                     raise RuntimeError("该频道不支持转发，请使用下载重传") from exc
                 last_error = exc
+                if isinstance(exc, (BadRequest, Forbidden)):
+                    break
                 await asyncio.sleep(2)
         if result == SYNC_RESULT_FAILED and last_error is not None and not sync_state["stop_requested"]:
             await log_sync_error(f"API 媒体组复制失败 组首ID {group[0].id}", last_error)
@@ -967,7 +972,7 @@ async def _send_media_group(
                     os.remove(path)
                 except Exception:
                     pass
-            return SYNC_RESULT_FAILED
+            return SYNC_RESULT_STOPPED if sync_state["stop_requested"] else SYNC_RESULT_FAILED
 
         if hash_perturb:
             perturbed_files = []
@@ -1172,6 +1177,8 @@ async def _send_media_group(
                 except Exception:
                     pass
 
+    if result == SYNC_RESULT_FAILED and sync_state["stop_requested"]:
+        return SYNC_RESULT_STOPPED
     await asyncio.sleep(safe_delay)
     return result
 
@@ -1282,7 +1289,8 @@ async def process_master_sync(
     except asyncio.CancelledError:
         stopped = True
     except Exception as exc:
-        error = str(exc) or type(exc).__name__
+        if not (sync_state["stop_requested"] and str(exc) == "STOP_REQUESTED"):
+            error = str(exc) or type(exc).__name__
     finally:
         result = outcome.snapshot(error=error, stopped=stopped or bool(sync_state.get("stop_requested")))
         sync_state["result"] = result
@@ -1378,7 +1386,7 @@ async def _run_master_sync(
                         include_external_source_header=include_external_source_header,
                         chat_id=chat_id,
                     )
-                    if result != SYNC_RESULT_FAILED or not sync_state.get("stop_requested"):
+                    if result != SYNC_RESULT_STOPPED:
                         outcome.record(result)
                 else:
                     result = await sync_media_group(
