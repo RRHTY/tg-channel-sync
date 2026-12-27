@@ -1,11 +1,15 @@
 """程序入口：组装路由与静态资源，并启动服务；业务实现位于 web/。"""
 import multiprocessing
+import sys
 if __name__ == "__main__":
     multiprocessing.freeze_support()
+    if sys.argv[1:] == ["--filter-preview"]:
+        from services.filter_rules import preview_worker
+        preview_worker()
+        raise SystemExit(0)
 
 import asyncio
 import json
-import sys
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from app_config import get_config

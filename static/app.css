@@ -2,7 +2,10 @@
 .chat-endpoint .input-box { min-width: 0; flex: 2 1 194px; }
 .chat-endpoint select.input-box { flex: 1 1 168px; }
 
-:root .workspace-body .history-workspace > .panel-heading:has(+ dialog + .preset-panel) { border-bottom: 0; margin-bottom: 0; }
+.toast-banner {
+    position: fixed; z-index: 80; top: 5.5rem; left: 50%; transform: translateX(-50%);
+    max-width: calc(100% - 24px); width: max-content; overflow-wrap: anywhere; pointer-events: none;
+}
 .task-stats, .review-dialog header, .review-dialog footer, .review-tabs, .review-pages {
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
     font-variant-numeric: tabular-nums; font-size: 13px;
@@ -21,7 +24,6 @@
 }
 .review-dialog[open] { display: flex; flex-direction: column; }
 .review-dialog > :not(.review-list) { flex-shrink: 0; }
-.review-dialog .review-list { min-height: min(92px, 16dvh); }
 .review-dialog::backdrop { background: #0f172a55; }
 .review-dialog header { justify-content: space-between; margin-bottom: 12px; }
 .review-dialog h3 { font-size: 17px; font-weight: 700; }
@@ -1375,6 +1377,11 @@ textarea.input-box {
 :root .workspace-pane { min-width: 0; }
 :root .workspace-pane { scroll-margin-top: 110px; }
 :root .workspace-layout-single { grid-template-columns: minmax(0, 1fr); }
+.workspace-column { display: contents; min-width: 0; }
+@media (max-width: 1279px) {
+    .workspace-layout-single #workspace-filters { order: 2; }
+    .workspace-layout-single #workspace-logs { order: 3; }
+}
 :root .workspace-layout-single .workspace-body {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -1383,6 +1390,7 @@ textarea.input-box {
 }
 @media (min-width: 1280px) {
     :root .workspace-layout-single .workspace-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .workspace-layout-single .workspace-column { display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: 18px; }
 }
 :root .workspace-body .card {
     margin-bottom: 0;
@@ -1648,6 +1656,63 @@ textarea.input-box {
 .rule-item .rule-copy { min-width: 0; }
 :root .rule-actions button { width: auto; min-height: 30px; padding: 4px 6px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
 :root .filters-workspace .rule-disabled { border-style: dashed; background: #f8fafc; }
+.history-tools, .task-route, .review-original {
+    display: flex; align-items: center; gap: 8px 14px; min-width: 0;
+}
+.history-tools { flex-wrap: wrap; margin: -4px 0 8px; }
+.history-tools button:first-child { margin-right: auto; }
+:root .workspace-body .history-tools button { min-height: 32px; padding: 4px 0; }
+:root .workspace-body .history-workspace .text-action { text-decoration: none; }
+:root .workspace-body .history-workspace .text-action:hover { text-decoration: underline; }
+.review-dialog input { accent-color: var(--primary-dark); }
+.review-dialog .review-list { min-height: 0; }
+.review-list span { overflow-wrap: anywhere; }
+.task-route { margin-bottom: 6px; font-size: 15px; font-weight: 650; color: var(--ink); }
+.chat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field-label-row .chat-name { flex: 1; text-align: right; font-size: 13px; color: var(--primary-ink); }
+.field-label-row:has(.chat-name) { flex-wrap: nowrap; }
+.review-original { font-size: 13px; margin: 12px 0; gap: 8px; flex-wrap: wrap; }
+.review-original span { color: #526074; }
+.form-error { font-size: 13px; line-height: 1.5; color: #b42318; scroll-margin-top: 104px; }
+.history-options-inline { display: grid; grid-template-columns: 1fr 1fr; align-items: end; gap: 16px; }
+:root .workspace-body .history-workspace .form-row { gap: 10px 16px; }
+:root .history-workspace .chat-endpoint { display: grid; grid-template-columns: minmax(96px,40%) minmax(0,1fr); gap: 6px; }
+:root .history-workspace .chat-endpoint select:only-child { grid-column: 1/-1; }
+:root .workspace-body .history-workspace .input-box { min-height: 40px; padding: 8px 10px; font-size: 14px; }
+:root .history-workspace .form-surface { gap: 10px; }
+:root .history-workspace .sync-options { padding-top: 10px; }
+:root .history-workspace .history-options-inline .choice-card { min-height: 40px; padding: 4px 0; align-items: center; }
+:root .history-workspace .mode-button { min-height: 38px; }
+:root .history-workspace .sync-submit .btn-primary { min-height: 44px; }
+:root .history-workspace .task-controls button { min-height: 40px; margin: 0; padding: 8px; }
+@media (max-width: 640px) {
+    .app-header { align-items: center; padding: 6px 8px; }
+    .app-header .header-actions { align-items: center; flex-direction: row; gap: 6px; }
+    .app-header .header-meta { align-self: center; gap: 3px; }
+    .app-header .brand-block { gap: 6px; }
+    .app-header .brand-title { font-size: 14px; }
+    .app-header .brand-mark { display: none; }
+    .app-header .nav-btn { padding: 6px 10px; }
+    .app-header .version-badge { max-width: 24vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    :root .workspace-body .history-workspace .sync-range { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    :root .history-workspace .history-options-inline { gap: 8px; grid-template-columns: minmax(0,44%) minmax(0,1fr); }
+    :root .history-options-inline .choice-title { font-size: 13px; }
+    .history-tools { gap: 4px 10px; }
+    :root .history-workspace .sync-action-row { gap: 10px; }
+}
+/* 窄屏保留单行导航；英文选项为会话类型留出足够宽度。 */
+@media (max-width: 374px) {
+    .app-header .brand-title { display: none; }
+    .app-header .brand-mark { display: grid; width: 30px; height: 30px; }
+    .app-header .nav-btn { min-width: 42px; padding: 6px; }
+    .app-header .icon-link, .app-header .service-menu > summary, .app-header .language-menu > summary {
+        width: 32px; height: 36px;
+    }
+    :root .history-workspace .history-options-inline .field-label { font-size: 12px; }
+    :root .history-workspace .history-options-inline .choice-card { gap: 5px; }
+}
+:root:lang(en) .history-workspace .chat-endpoint { grid-template-columns: minmax(124px,40%) minmax(0,1fr); }
+:root:lang(en) .history-workspace .chat-endpoint .input-box { padding-inline: 6px; font-size: 13px; }
 .preset-panel { margin-bottom: 12px; }
 .preset-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; }
 .preset-row .field-group { flex: 1 1 180px; min-width: 0; }

@@ -34,6 +34,30 @@ state.syncStatus.is_syncing=true; state.loadSyncPreset('second'); assert.equal(s
 state.syncStatus.is_syncing=false; state.deleteSyncPreset('first'); assert.equal(state.syncPresets.length,1);
 ''')
 
+    def test_retry_retains_selection_on_rejection_and_uses_matching_parameters(self):
+        self.run_node(r'''
+(async()=>{
+ const panel = context.window.TgcsComponents.SyncReview;
+ const params = {mode:'json',delay:8,json_path:'export.json'};
+ let submitted, closed = false;
+ context.window.confirm = () => true;
+ const state = {...panel.data(), ...panel.methods, form:{mode:'api'}, $t:x=>x,
+   $refs:{modal:{close(){closed=true;}}}, items:[{source:'1',target:'2',owner:'0'}],
+   failed:[{id:7,params},{id:8,params:null}], selected:[7],
+   submit:async(form,selection)=>{submitted={form,selection};return form===params?'':'mismatch';}};
+ state.original = panel.computed.original.call(state);
+ state.useOriginal = false;
+ await state.retry();
+ assert.equal(state.error,'mismatch'); assert.equal(closed,false); assert.equal(state.busy,false);
+ assert.equal(state.selected[0],7);
+ state.useOriginal = true;
+ await state.retry();
+ assert.equal(submitted.form,params); assert.equal(submitted.selection.ids[0],7); assert.equal(closed,true);
+ state.selected.push(8);
+ assert.equal(panel.computed.original.call(state),null);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
     def test_log_level_preserves_original_text(self):
         self.run_node(r'''
 (async()=>{

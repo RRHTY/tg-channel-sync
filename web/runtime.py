@@ -117,6 +117,8 @@ async def _force_cleanup():
     global polling_task, public_channel_polling_task, startup_task
     SHUTDOWN_EVENT.set()
     sync_state["stop_requested"] = True
+    from sync_worker.runtime.control import run
+    run.interrupt()
 
     if startup_task:
         try:

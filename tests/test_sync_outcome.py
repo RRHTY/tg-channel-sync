@@ -62,6 +62,35 @@ class SyncOutcomeTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await run.finish()
 
+    async def test_pause_and_stop_wake_long_interval_without_advancing_next_send(self):
+        import asyncio
+        from sync_worker.runtime.control import run
+        from sync_worker.runtime.result import SyncResult
+        from web.routes.sync import pause_sync, resume_sync, stop_sync
+
+        with patch.dict(history.sync_state, is_syncing=True, starting=False, stop_requested=False):
+            run.begin(SyncResult(), None)
+            changed = asyncio.Event()
+            run.listeners.add(changed)
+            waiting = asyncio.create_task(run.interval(60))
+            try:
+                await asyncio.sleep(0)
+                await pause_sync()
+                changed.clear()
+                await asyncio.wait_for(changed.wait(), 1)
+                self.assertTrue(run.snapshot()["paused"])
+                await resume_sync()
+                await asyncio.sleep(0)
+                self.assertFalse(run.snapshot()["paused"])
+                self.assertFalse(waiting.done())  # 继续不会缩短原发送间隔。
+                await stop_sync()
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(waiting, 1)
+            finally:
+                waiting.cancel()
+                run.listeners.discard(changed)
+                await run.finish()
+
     async def test_one_failed_message_is_partial_failure(self):
         result = await self.run_history(["sent_mapped", "failed"])
         self.assertEqual(result.get("status"), "partial_failed")

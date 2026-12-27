@@ -73,12 +73,16 @@
           this.lastStatusAt = Date.now();
           if (this.bootstrapReady) this.connectionState = "connected";
           if (this.stopping && !data.status.is_syncing) this.stopping = false;
-          this.syncStatus = data.status;
-          if (data.status.is_syncing) this.syncModeFromStatus(data.status);
+          // 校验期间服务端暂时占用任务槽，原表单保持可见，提交错误可原地修正。
+          if (!data.status.starting) {
+            this.syncStatus = data.status;
+            if (data.status.is_syncing) this.syncModeFromStatus(data.status);
+          }
         }
         if (data.app_info) this.appInfo = data.app_info;
         if (data.user_auth) {
           this.userAuthRevision = (this.userAuthRevision || 0) + 1;
+          if (this.userAuth?.user?.id !== data.user_auth.user?.id) window.TgcsUi?.clearChatTitles?.();
           this.userAuth = data.user_auth;
           this.sendCodeCooldown = this.userAuth.send_code_cooldown || 0;
           this.updateUserAuthLabel();

@@ -16,6 +16,37 @@ from web import runtime
 router = APIRouter()
 
 
+@router.get("/api/chat_title")
+async def chat_title(ref: str, kind: Literal["channel", "private"] = "channel"):
+    """只在面板输入后按需查名称。查不到时仍可照常填写和提交。"""
+    engine = runtime._get_loaded_or_patched_bot_engine()
+    user = getattr(engine, "pyro_user_app", None)
+    bot = getattr(engine, "aiogram_bot", None)
+    peer = ref.strip()
+    if peer.lstrip("-").isdigit():
+        peer = int(peer)
+        if (kind == "private" and peer <= 0) or (kind == "channel" and peer >= -1):
+            return {"title": ""}
+    else:
+        from services.sync_services import normalize_channel_username
+        name = normalize_channel_username(peer)
+        if not name:
+            return {"title": ""}
+        peer = "@" + name
+    clients = [user] if kind == "private" else [bot, user]
+    for client in clients:
+        if client is None or (client is user and not getattr(user, "is_initialized", False)):
+            continue
+        try:
+            chat = await asyncio.wait_for(client.get_chat(peer), 3)
+            if (kind == "private") != (chat.id > 0):
+                return {"title": ""}
+            return {"title": chat.title or chat.first_name or chat.username or "", "id": str(chat.id)}
+        except Exception:
+            continue
+    return {"title": ""}
+
+
 @router.get("/api/mappings")
 async def get_mappings():
     mappings = [

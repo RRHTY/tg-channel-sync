@@ -149,6 +149,7 @@ const app = createApp({
     };
   },
   computed:{
+    taskLabel(){ return window.TgcsUi.taskStateLabel(this.syncStatus); },
     isSinglePage(){ return this.configForm.app.page_layout !== "sidebar"; },
   },
   async mounted(){

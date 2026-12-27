@@ -138,7 +138,7 @@ class HistoryDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(history.bot_engine, "pyro_user_app", app), \
                      patch.object(history, "resolve_chat_id", AsyncMock(side_effect=lambda bot, ref: int(ref))), \
                      patch.object(history, "_safe_get_messages", AsyncMock(return_value=items)), \
-                     patch.object(history.asyncio, "sleep", stop_in_interval):
+                     patch.object(run, "interval", stop_in_interval):
                     await history.process_master_sync("api", "user", "-1001", target, 5, 1, 2, "")
                 self.assertEqual(intervals, [(5, 2 if album else 1)])
                 self.assertEqual(app.copy_message.await_count + app.send_media_group.await_count, 1)
@@ -156,9 +156,14 @@ class HistoryDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
              patch.object(history, "resolve_chat_id", AsyncMock(side_effect=lambda bot,ref: int(ref))), \
              patch.object(history, "_safe_get_messages", AsyncMock(side_effect=fetch)) as reads:
             args = ("api","user","-1001","-1002",.5,1,2,"")
+            history.sync_state["params"] = {"mode": "api", "delay": .5, "force_send": "1"}
             await history.process_master_sync(*args)
             self.assertEqual(history.sync_state["result"]["failed"], 1)
-            self.assertEqual([r["id"] for r in await recovery.review_items()], [1])
+            rows = await recovery.review_items()
+            self.assertEqual([r["id"] for r in rows], [1])
+            self.assertTrue(rows[0]["reason"])
+            self.assertEqual(rows[0]["params"], {"mode": "api", "delay": .5, "force_send": "0"})
+            self.assertEqual(history.sync_state["last_scope"], "-1001/-1002/0")
             selection = RetrySelection(source=-1001,target=-1002,owner=0,ids=[1])
             await history.process_master_sync(*args, retry=selection)
             self.assertEqual(reads.await_args.kwargs["msg_ids"], [1])

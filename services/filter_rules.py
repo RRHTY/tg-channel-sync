@@ -1,5 +1,7 @@
 """Shared Python-regex semantics and a bounded, disposable preview."""
-import multiprocessing
+import json
+import subprocess
+import sys
 import re
 import threading
 
@@ -44,87 +46,80 @@ def validate_filter_rule(rule_type, pattern, replacement='', is_case_sensitive=0
     return regex
 
 
-def _preview_child(connection, args):
-    try:
-        rule_type, pattern, replacement, sensitive, text, file_name = args
-        regex = validate_filter_rule(rule_type, pattern, replacement, sensitive)
-        dropped, result = apply_filter_rule(rule_type, regex, replacement, text, file_name)
-        connection.send({'dropped': dropped, 'matched': filter_rule_matches(rule_type, regex, text, file_name), 'text': result[:8000]})
-    except Exception as exc:
-        connection.send({'error': str(exc)})
-    finally:
-        connection.close()
+def _preview_single(args):
+    rule_type, pattern, replacement, sensitive, text, file_name = args
+    regex = validate_filter_rule(rule_type, pattern, replacement, sensitive)
+    dropped, result = apply_filter_rule(rule_type, regex, replacement, text, file_name)
+    return {'dropped': dropped, 'matched': filter_rule_matches(rule_type, regex, text, file_name),
+            'text': result[:8000]}
 
 
 def preview_filter_rule(rule_type, pattern, replacement, sensitive, text, file_name, *, timeout=5):
     validate_filter_rule(rule_type, pattern, replacement, sensitive)
     if len(text) > 4000 or len(file_name) > 255:
         raise ValueError('预览文本限 4000 字符，文件名限 255 字符')
-    return _run_preview(_preview_child, (rule_type, pattern, replacement, sensitive, text, file_name), timeout)
+    return _run_preview("single", (rule_type, pattern, replacement, sensitive, text, file_name), timeout)
 
 
-def _preview_chain_child(connection, args):
+def _preview_chain(args):
     rules, text, file_name = args
     matched_ids = []
     dropped_id = None
-    try:
-        for rule_id, rule_type, pattern, replacement, sensitive, enabled, _ in rules:
-            if not enabled:
-                continue
-            try:
-                regex = compile_filter_regex(pattern, sensitive)
-                matched = filter_rule_matches(rule_type, regex, text, file_name)
-                dropped, text = apply_filter_rule(rule_type, regex, replacement, text, file_name)
-            except re.error:
-                continue
-            if matched:
-                matched_ids.append(rule_id)
-            if dropped:
-                dropped_id = rule_id
-                break
-        connection.send({'dropped': dropped_id is not None, 'matched': bool(matched_ids), 'text': text[:8000],
-                         'matched_rule_ids': matched_ids, 'dropped_rule_id': dropped_id})
-    except Exception as exc:
-        connection.send({'error': str(exc)})
-    finally:
-        connection.close()
+    for rule_id, rule_type, pattern, replacement, sensitive, enabled, _ in rules:
+        if not enabled:
+            continue
+        try:
+            regex = compile_filter_regex(pattern, sensitive)
+            matched = filter_rule_matches(rule_type, regex, text, file_name)
+            dropped, text = apply_filter_rule(rule_type, regex, replacement, text, file_name)
+        except re.error:
+            continue
+        if matched:
+            matched_ids.append(rule_id)
+        if dropped:
+            dropped_id = rule_id
+            break
+    return {'dropped': dropped_id is not None, 'matched': bool(matched_ids), 'text': text[:8000],
+            'matched_rule_ids': matched_ids, 'dropped_rule_id': dropped_id}
 
 
 def preview_filter_chain(rules, text, file_name, *, timeout=5):
     if len(text) > 4000 or len(file_name) > 255:
         raise ValueError('预览文本限 4000 字符，文件名限 255 字符')
-    return _run_preview(_preview_chain_child, (rules, text, file_name), timeout)
+    return _run_preview("chain", (rules, text, file_name), timeout)
 
 
 def _run_preview(target, args, timeout):
     if not _preview_lock.acquire(blocking=False):
         raise ValueError('另一个预览正在运行，请稍后重试')
-    process = None
-    receiver = sender = None
+    # 预览进程仅加载正则实现，不让 Windows spawn 重新初始化 Telegram 和 Web 模块。
+    command = ([sys.executable, "--filter-preview"] if getattr(sys, "frozen", False)
+               else [sys.executable, "-I", "-S", __file__])
     try:
-        context = multiprocessing.get_context('spawn')
-        receiver, sender = context.Pipe(duplex=False)
-        process = context.Process(target=target, args=(sender, args), daemon=True)
-        process.start()
-        sender.close()
-        if not receiver.poll(timeout):
-            raise ValueError('正则预览超时，请简化表达式后重试')
-        try:
-            result = receiver.recv()
-        except EOFError as exc:
-            raise ValueError('预览进程未能完成，请重试') from exc
-        if 'error' in result:
-            raise ValueError(result['error'])
+        completed = subprocess.run(
+            command, input=json.dumps([target, args]).encode(), capture_output=True, timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if completed.returncode:
+            raise ValueError("预览进程未能完成，请重试")
+        result = json.loads(completed.stdout)
+        if "error" in result:
+            raise ValueError(result["error"])
         return result
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("正则预览超时，请简化表达式后重试") from exc
     finally:
-        if process is not None and process.pid is not None:
-            process.join(.1)
-            if process.is_alive():
-                process.terminate()
-                process.join(1)
-            process.close()
-        if receiver is not None:
-            receiver.close()
-        if sender is not None:
-            sender.close()
         _preview_lock.release()
+
+
+def preview_worker():
+    try:
+        target, args = json.load(sys.stdin.buffer)
+        result = _preview_single(args) if target == "single" else _preview_chain(args)
+    except Exception as exc:
+        result = {"error": str(exc)}
+    sys.stdout.buffer.write(json.dumps(result).encode())
+
+
+if __name__ == "__main__":
+    preview_worker()

@@ -14,14 +14,44 @@ class HistoryRun:
         self.request = None
         self.started = self.paused_at = self.idle = 0
         self.item_ids = None
+        self.wake = None
+        self.listeners = set()
 
     def begin(self, outcome, request):
         self.outcome = outcome
+        self.wake = asyncio.Event()
         self.request = request
         self.scope = self.item_ids = None
         self.started = monotonic()
         self.idle = self.paused_at = 0
         sync_state.update(paused=False, pause_requested=False, current_text="", current_link="", retrying=bool(request))
+
+    def notify(self):
+        for listener in self.listeners:
+            listener.set()
+
+    def interrupt(self):
+        # 仅唤醒等待，不取消在途的 Telegram 投递。
+        if self.wake:
+            self.wake.set()
+        self.notify()
+
+    async def interval(self, seconds):
+        """暂停占用的时间也算发送间隔。继续时只补足剩余时间。"""
+        if self.wake is None:
+            return await asyncio.sleep(seconds)
+        deadline = monotonic() + seconds
+        while True:
+            await checkpoint()
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                return
+            self.wake.clear()
+            timer = asyncio.get_running_loop().call_later(remaining, self.wake.set)
+            try:
+                await self.wake.wait()
+            finally:
+                timer.cancel()
 
     async def bind(self, source, target):
         self.scope = (source, target, db.get_mapping_owner_id(target))
@@ -31,13 +61,20 @@ class HistoryRun:
             self.item_ids = await recovery.retry_ids(self.scope, self.request.ids)
         return self.item_ids
 
+    def explain(self, source, target, ids, error):
+        if self.outcome and self.scope and self.scope[:2] == (source, target):
+            self.outcome.explain(ids, error)
+
     async def finish(self):
         try:
             if self.scope and self.outcome.failed_ids:
-                await recovery.save_failures(self.scope, self.outcome.failed_ids, sync_state["mode"])
+                await recovery.save_failures(self.scope, self.outcome.failed_ids, sync_state["mode"],
+                                             self.outcome.reasons, sync_state.get("params"))
         finally:
+            sync_state["last_scope"] = "/".join(map(str, self.scope)) if self.scope else ""
             sync_state["skipped"] = self.outcome.skipped
             sync_state["current"] = self.outcome.sent + self.outcome.failed + self.outcome.skipped + self.outcome.unmapped
+            self.wake = None
             delivery_batch.reset_page()
             self.outcome = self.request = self.scope = self.item_ids = None
             sync_state.update(paused=False, pause_requested=False, retrying=False)
@@ -66,12 +103,15 @@ async def checkpoint():
     if sync_state.get("pause_requested"):
         run.paused_at = monotonic()
         sync_state["paused"] = True
+        run.notify()
         try:
             while sync_state["pause_requested"] and not sync_state["stop_requested"]:
-                await asyncio.sleep(0.2)
+                run.wake.clear()
+                await run.wake.wait()
         finally:
             run.idle += monotonic() - run.paused_at
             run.paused_at = 0
             sync_state["paused"] = False
+            run.notify()
     if sync_state["stop_requested"]:
         raise asyncio.CancelledError

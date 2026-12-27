@@ -1,7 +1,7 @@
 """补发永远通过原历史任务入口，限定来源、目标和账号。人工核对接口不发送消息。"""
 from typing import Literal
 from fastapi import APIRouter
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from storage import recovery
 from sync_worker.runtime import sync_state
@@ -21,6 +21,7 @@ class DeliveryScope(BaseModel):
 
 class RetrySelection(DeliveryScope):
     ids: list[int] = Field(min_length=1)
+    _json_source: tuple | None = PrivateAttr(default=None)
 
 
 class Receipt(BaseModel):

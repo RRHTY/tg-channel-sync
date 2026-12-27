@@ -1,4 +1,5 @@
 """历史任务的补发清单。仅失败时落库，重发和人工确认都限定在原账号、来源及目标。"""
+import json
 from storage.accounts import get_mapping_owner_id
 from storage.connection import _run_in_db, _fetchall, _executemany
 from storage.deliveries import mapping_statement
@@ -8,8 +9,14 @@ _ADD = ("INSERT OR REPLACE INTO history_failures "
         "(source_channel_id,target_channel_id,owner_user_id,source_msg_id,mode) VALUES (?,?,?,?,?)")
 
 
-async def save_failures(scope, ids, mode):
-    await _executemany(_ADD, [(*scope, mid, mode) for mid in ids], commit=True)
+async def save_failures(scope, ids, mode, reasons=None, params=None):
+    # 只在失败时保存表单，不记录消息正文、账号凭据或强制重发选项。
+    form = json.dumps({**params, "force_send": "0"}, ensure_ascii=False) if params else ""
+    reasons = reasons or {}
+    await _executemany(
+        "INSERT OR REPLACE INTO history_failures "
+        "(source_channel_id,target_channel_id,owner_user_id,source_msg_id,mode,reason,params) VALUES (?,?,?,?,?,?,?)",
+        [(*scope, mid, mode, reasons.get(mid, ""), form) for mid in ids], commit=True)
 
 
 # 已经正常补齐的记录也可能来自其他任务。仅打开清单时核对，正常发送不增加写入。
@@ -27,15 +34,16 @@ _OPEN = """
 
 async def review_items():
     rows = await _fetchall(f"""
-        SELECT source_channel_id,target_channel_id,owner_user_id,source_msg_id,status,reason,updated_at,'' AS mode
+        SELECT source_channel_id,target_channel_id,owner_user_id,source_msg_id,status,reason,updated_at,'' AS mode,'' AS params
         FROM message_sync_receipts WHERE owner_user_id IN (0,?)
         UNION ALL
-        SELECT source_channel_id,target_channel_id,owner_user_id,source_msg_id,'failed','',updated_at,mode
+        SELECT source_channel_id,target_channel_id,owner_user_id,source_msg_id,'failed',reason,updated_at,mode,params
         FROM history_failures f WHERE owner_user_id IN (0,?) AND {_OPEN}
         ORDER BY updated_at DESC, source_msg_id
     """, (get_mapping_owner_id(-1),)*2)
     return [dict(source=str(s), target=str(t), owner=str(o), id=i, status=status, reason=reason,
-                 stamp=stamp, mode=mode) for s,t,o,i,status,reason,stamp,mode in rows]
+                 stamp=stamp, mode=mode, params=json.loads(params) if params else None)
+            for s,t,o,i,status,reason,stamp,mode,params in rows]
 
 
 async def retry_ids(scope, selected):

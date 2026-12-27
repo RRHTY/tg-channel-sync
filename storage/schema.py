@@ -153,6 +153,10 @@ async def _ensure_supporting_tables(conn: aiosqlite.Connection) -> None:
         "source_msg_id INTEGER NOT NULL, mode TEXT NOT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
         "PRIMARY KEY(source_channel_id,target_channel_id,owner_user_id,source_msg_id))"
     )
+    failure_columns = {row[1] for row in await (await conn.execute("PRAGMA table_info(history_failures)")).fetchall()}
+    for name in ("reason", "params"):
+        if name not in failure_columns:
+            await conn.execute(f"ALTER TABLE history_failures ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
     await conn.execute(
         "CREATE TABLE IF NOT EXISTS system_logs ("
         "id INTEGER PRIMARY KEY AUTOINCREMENT, "

@@ -732,6 +732,7 @@ async def _deliver_album(group, members, target_id, json_dir, source_scope_id, f
         # Telegram 明确拒绝此组，未产生消息；释放本次意图，允许用户修正后再运行。
         if delivery is not None:
             await delivery.release()
+        run.explain(source_scope_id, target_id, group_ids, exc)
         await log_sync_error(f"JSON 媒体组被拒绝 ID {first_id}", exc)
         return JSON_GROUP_FAILED
     except Exception as exc:
@@ -747,6 +748,39 @@ async def _deliver_album(group, members, target_id, json_dir, source_scope_id, f
                 os.remove(temp_path)
             except Exception:
                 pass
+
+
+async def resolve_json_source(data, json_source_username):
+    source_username = normalize_channel_username(json_source_username)
+    from .source import export_source_id
+
+    if source_username:
+        source_scope_id = build_json_source_scope_id(source_username)
+        try:
+            source_scope_id = await resolve_chat_id(bot_engine.aiogram_bot, f"@{source_username}")
+        except Exception:
+            await db.add_msg_log(
+                "JSON_WARN",
+                f"JSON 源频道 @{source_username} 无法解析真实 ID，已使用稳定用户名作用域导入（链接改写仅支持 t.me/@用户名）",
+            )
+    else:
+        source_scope_id, uses_file_identity = await asyncio.to_thread(export_source_id, data)
+        if json_source_username:
+            await db.add_msg_log("JSON_WARN", "源频道用户名格式无效，请填写 @username 或 https://t.me/username")
+
+    if not source_username:
+        await db.add_msg_log(
+            "JSON_INFO",
+            "去重使用导出来源标识；旧版未填写用户名的公共去重记录不再使用，首次重跑请核对目标频道",
+        )
+        if uses_file_identity:
+            await db.add_msg_log(
+                "JSON_WARN",
+                "导出文件缺少可识别的来源 ID，按文件内容去重（移动文件不受影响）；"
+                "修改或重新导出内容后可能重复发送，建议填写稳定的源频道用户名",
+            )
+
+    return source_scope_id, source_username
 
 
 async def process_json_sync(
@@ -785,35 +819,9 @@ async def process_json_sync(
             chat_id = target_id
     except Exception as exc:
         raise JsonSyncFatalError(format_channel_check_error(exc, subject="目标频道信息")) from exc
-    source_username = normalize_channel_username(json_source_username)
-    from .source import export_source_id
-
-    if source_username:
-        source_scope_id = build_json_source_scope_id(source_username)
-        try:
-            source_scope_id = await resolve_chat_id(bot_engine.aiogram_bot, f"@{source_username}")
-        except Exception:
-            await db.add_msg_log(
-                "JSON_WARN",
-                f"JSON 源频道 @{source_username} 无法解析真实 ID，已使用稳定用户名作用域导入（链接改写仅支持 t.me/@用户名）",
-            )
-    else:
-        source_scope_id, uses_file_identity = await asyncio.to_thread(export_source_id, data)
-        if json_source_username:
-            await db.add_msg_log("JSON_WARN", "源频道用户名格式无效，请填写 @username 或 https://t.me/username")
-
-    if not source_username:
-        await db.add_msg_log(
-            "JSON_INFO",
-            "去重使用导出来源标识；旧版未填写用户名的公共去重记录不再使用，首次重跑请核对目标频道",
-        )
-        if uses_file_identity:
-            await db.add_msg_log(
-                "JSON_WARN",
-                "导出文件缺少可识别的来源 ID，按文件内容去重（移动文件不受影响）；"
-                "修改或重新导出内容后可能重复发送，建议填写稳定的源频道用户名",
-            )
-
+    # 网页补发已在提交时解析并核对来源，复用同一份导出数据与结果。
+    resolved = getattr(run.request, "_json_source", None) if run.outcome is outcome else None
+    source_scope_id, source_username = resolved or await resolve_json_source(data, json_source_username)
     link_context = await build_link_rewrite_context(
         bot_engine.aiogram_bot,
         source_scope_id,
@@ -870,7 +878,7 @@ async def process_json_sync(
             )
             if result is not None:
                 if result != JSON_GROUP_SKIPPED:
-                    await asyncio.sleep(safe_delay)
+                    await run.interval(safe_delay)
                 continue
         for msg in group:
             await checkpoint()
@@ -892,7 +900,7 @@ async def process_json_sync(
                 )
                 outcome.record(result, ids=[msg_id])
                 if result != "skipped":
-                    await asyncio.sleep(safe_delay)
+                    await run.interval(safe_delay)
                 continue
             msg_type, sync_key = get_msg_meta(msg, "json")
             if settings.get(sync_key, "1") == "0":
@@ -1223,6 +1231,7 @@ async def process_json_sync(
                         raise RuntimeError("文本发送未返回结果")
                     sent_id = _get_sent_message_id(sent)
                 else:
+                    outcome.explain([msg_id], "没有可发送的媒体或文本")
                     outcome.record("failed", ids=[msg_id])
                     await db.add_msg_log("JSON_MEDIA_MISSING", f"消息ID:{msg_id} | 没有可发送的媒体或文本")
                     continue
@@ -1237,6 +1246,7 @@ async def process_json_sync(
                 outcome.record("sent_mapped")
                 await db.add_msg_log("JSON_SEND", f"消息ID:{msg_id} | 目标:[{target_id}] 新ID:{sent_id} | 上传成功")
             except JsonSyncFatalError as exc:
+                outcome.explain([msg_id], exc)
                 outcome.record("failed", ids=[msg_id])
                 await log_sync_error(f"JSON 致命错误 ID {msg_id}", exc)
                 raise
@@ -1253,10 +1263,11 @@ async def process_json_sync(
                     outcome.record("sent_unmapped")
                     await db.add_msg_log("JSON_SEND_UNMAPPED", f"消息ID:{msg_id} | 发送后回包解析失败，请核对目标频道")
                     continue
+                outcome.explain([msg_id], exc)
                 outcome.record("failed", ids=[msg_id])
                 if isinstance(exc, (SyncNetworkRetryExhaustedError, SyncDeliveryPendingError, SyncMappingPersistenceError)):
                     raise
                 await log_sync_error(f"JSON 消息上传失败 ID {msg_id}", exc)
 
-            await asyncio.sleep(safe_delay)
+            await run.interval(safe_delay)
     return outcome

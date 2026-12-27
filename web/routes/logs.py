@@ -25,8 +25,11 @@ async def sse_stream(request: Request):
         if msg_logs:
             last_msg_id = msg_logs[0][0]
 
+        changed = asyncio.Event()
+        run.listeners.add(changed)
         try:
             while not runtime.SHUTDOWN_EVENT.is_set():
+                changed.clear()
                 if await request.is_disconnected():
                     break
                 payload = {"status": run.snapshot(), "app_info": runtime.app_info_cache}
@@ -47,9 +50,15 @@ async def sse_stream(request: Request):
 
                 payload["user_auth"] = await get_user_auth_status()
                 yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-                await asyncio.sleep(0 if len(new_sys) == 50 or len(new_msg) == 50 else 1)
+                if len(new_sys) < 50 and len(new_msg) < 50:
+                    try:
+                        await asyncio.wait_for(changed.wait(), 1)
+                    except asyncio.TimeoutError:
+                        pass
         except asyncio.CancelledError:
             pass
+        finally:
+            run.listeners.discard(changed)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 

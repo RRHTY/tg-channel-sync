@@ -34,7 +34,7 @@ const state = {connectionState: 'connected', syncStarting: false, syncStatus: {i
   state.syncStatus.is_syncing = false;
   const rejected = start.call(state, {});
   complete({status: 'error'});
-  await rejected;
+  assert.equal(await rejected, 'failed');
   assert.equal(state.syncStarting, false);
   const retry = start.call(state, {});
   assert.equal(calls, 3);

@@ -1,5 +1,12 @@
 (() => {
 const HelpHint = window.TgcsHelpHint;
+function taskStateLabel(status) {
+  if (status.stop_requested) return '正在停止';
+  if (status.starting) return '启动中…';
+  if (status.paused) return status.pause_requested ? '已暂停' : '正在继续';
+  return status.pause_requested ? '正在暂停' : '运行中';
+}
+
 const AppCard = {
   template: `<section class="card"><slot></slot></section>`,
 };
@@ -56,6 +63,7 @@ const FieldGroup = {
       <help-hint v-if="hint || $slots.hint" :label="label" :text="hint" :description-id="fieldId + '-hint'">
         <template v-if="$slots.hint" #default><slot name="hint"></slot></template>
       </help-hint>
+      <slot name="extra"></slot>
       <span
         v-if="badge"
         :class="badgeClass || 'field-badge'"
@@ -65,8 +73,43 @@ const FieldGroup = {
   </div>`,
 };
 
+// 输入停顿后才查名称。共享短期结果，切换辅助账号时清空。
+const titles = new Map();
+async function chatTitle(value, kind = 'channel') {
+  const ref = String(value || '').trim();
+  if (!/^(?:-?\d{4,16}|(?:@|https?:\/\/t\.me\/)[\w]{4,})$/i.test(ref) || kind === 'saved') return '';
+  const key = kind + '/' + ref;
+  const cached = titles.get(key);
+  if (cached && cached.until > Date.now()) return cached.promise;
+  const promise = window.TgcsApi.getJson('/api/chat_title?kind=' + kind + '&ref=' + encodeURIComponent(ref))
+    .then(item => item.title || '').catch(() => '');
+  if (titles.size > 100) titles.clear();
+  titles.set(key, {promise, until:Date.now()+120000});
+  return promise;
+}
+const ChatName = {
+  props: ['value', 'kind', 'onlyName'],
+  data: () => ({ name:'', timer:null }),
+  computed: {
+    lookup() { return [this.kind, this.value].join('/'); }
+  },
+  watch: {
+    lookup: { immediate:true, handler(key) {
+      clearTimeout(this.timer);
+      this.name = '';
+      if (!this.value || this.kind === 'saved') return;
+      this.timer = setTimeout(async () => {
+        const name = await chatTitle(this.value, this.kind);
+        if (key === this.lookup) this.name = name;
+      }, this.onlyName ? 500 : 0);
+    }}
+  },
+  beforeUnmount(){ clearTimeout(this.timer); },
+  template: `<span v-if="name || !onlyName" class="chat-name" :title="value">{{ kind === 'saved' ? $t('收藏夹') : name || value }}</span>`
+};
+
 const ChatEndpoint = {
-  components: { FieldGroup },
+  components: { FieldGroup, ChatName },
   props: ["label", "kind", "modelValue"],
   emits: ["update:kind", "update:modelValue"],
   methods: {
@@ -76,14 +119,15 @@ const ChatEndpoint = {
     },
   },
   template: `<field-group :label="label" :hint="kind === 'private' ? '由已登录的 Telegram 账号收发。机器人私聊请先在 Telegram 中启动。' : ''">
+    <template #extra><chat-name :value="modelValue" :kind="kind" :only-name="true"></chat-name></template>
     <div class="chat-endpoint">
-      <select class="input-box" :value="kind" @change="selectKind($event.target.value)">
+      <select class="input-box" :title="$t(kind === 'private' ? '私聊（人 / 机器人）' : kind === 'saved' ? '收藏夹' : '频道 / 群组')" :value="kind" @change="selectKind($event.target.value)">
         <option value="channel">{{ $t('频道 / 群组') }}</option>
         <option value="saved">{{ $t('收藏夹') }}</option>
-        <option value="private">{{ $t('私聊（人 / 机器人）') }}</option>
+        <option value="private">{{ $t('私聊') }}</option>
       </select>
       <input v-if="kind !== 'saved'" class="input-box" :value="modelValue" :aria-label="$t(label) + ' · ' + $t('ID、@用户名或 t.me 链接')"
-        :placeholder="$t('ID、@用户名或 t.me 链接')" @input="$emit('update:modelValue', $event.target.value)">
+        :title="$t('ID、@用户名或 t.me 链接')" :placeholder="$t('ID、用户名或链接')" @input="$emit('update:modelValue', $event.target.value)">
     </div>
   </field-group>`,
 };
@@ -103,7 +147,7 @@ const ActionBar = {
 
 const ToastBanner = {
   props: ["notice"],
-  template: `<div v-if="notice && notice.message" role="status" aria-live="polite" class="mb-4 rounded-xl border px-4 py-3 text-sm shadow-sm"
+  template: `<div v-if="notice && notice.message" role="status" aria-live="polite" class="toast-banner rounded-xl border px-4 py-3 text-sm shadow-sm"
     :class="notice.type === 'error' ? 'border-red-200 bg-red-50 text-red-700' : 'border-slate-200 bg-slate-50 text-slate-700'">
     {{ $tm(notice.message) }}
   </div>`,
@@ -335,7 +379,7 @@ const LanguageMenu = {
 };
 
 window.TgcsUi = {
-  ChatEndpoint,
+  taskStateLabel, ChatEndpoint, ChatName, chatTitle, clearChatTitles: () => titles.clear(),
   HelpHint,
   LanguageSelect,
   LanguageMenu,

@@ -76,7 +76,7 @@ const ChannelMapping = {
         </div>
         <button @click="saveRule" :disabled="saving" class="btn-primary">{{ $t(saving ? '保存中…' : '添加同步') }}</button>
       </fieldset>
-      <div class="mapping-scroll mt-4 space-y-2">
+      <div v-show="mappingCount || !adding" class="mapping-scroll mt-4 space-y-2">
         <article v-for="item in mappings.mappings || []" :key="item.source_id + ':' + item.target_id" class="mapping-entry" :class="{ 'mapping-paused': !item.enabled }">
           <div class="mapping-route"><strong :title="item.source_id">{{ item.source_title || item.source_id }}</strong><span aria-hidden="true">→</span><strong :title="item.target_id">{{ item.target_title || item.target_id }}</strong></div>
           <div class="mapping-meta"><span>{{ $t(item.enabled ? '已启用' : '已暂停') }}</span><span>{{ $t(item.source_mode === 'public_user' ? 'Telegram 账号读取' : '机器人接收') }}</span></div>

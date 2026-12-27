@@ -33,7 +33,10 @@
       const presets = [...this.syncPresets];
       const index = presets.findIndex(item => item.name === name);
       if (index < 0) presets.push(preset); else presets[index] = preset;
-      if (this.persistSyncPresets(presets)) this.showToast('预设已保存');
+      if (this.persistSyncPresets(presets)) {
+        this.showToast('预设已保存');
+        return true;
+      }
     },
     loadSyncPreset(name) {
       if (this.syncStarting || this.syncStatus.is_syncing) return;
@@ -64,8 +67,8 @@
       try { localStorage.removeItem('tgcs-last-sync-v1'); } catch (_) {}
     },
     async startSync(form, retry = null) {
-      if (this.connectionState !== "connected") return this.showToast("连接尚未恢复，请等待状态更新后再启动");
-      if (this.syncStarting || this.syncStatus.is_syncing) return;
+      if (this.connectionState !== "connected") return "连接尚未恢复，请等待状态更新后再启动";
+      if (this.syncStarting || this.syncStatus.is_syncing) return "任务正在启动或运行中";
       this.syncStarting = true;
       try {
         const submitted = { ...form };
@@ -76,12 +79,12 @@
           },
         });
         if (retry) payload.set("retry_selection", JSON.stringify(retry));
-        const res = api.ensureSuccess(await api.postForm("/api/start_sync", payload), "开始同步失败");
-        this.syncStatus = { is_syncing: true, starting: true, current: 0, total: 0 };
-        this.rememberSyncParams(submitted);
-        if (res.message) this.showToast(res.message);
+        api.ensureSuccess(await api.postForm("/api/start_sync", payload), "开始同步失败");
+        this.syncStatus = {is_syncing:true, starting:true, mode:submitted.mode, params:submitted, current:0, total:0};
+        if (!retry) this.rememberSyncParams(submitted);
+        return "";
       } catch (error) {
-        this.handleApiError(error, "开始同步失败");
+        return error.message || "开始同步失败";
       } finally {
         this.syncStarting = false;
       }
@@ -89,7 +92,7 @@
     async pauseSync(pause) {
       try {
         api.ensureSuccess(await api.postJson(pause ? "/api/pause_sync" : "/api/resume_sync", {}), "操作失败");
-        this.syncStatus.pause_requested = pause;
+        if (this.syncStatus.is_syncing) this.syncStatus.pause_requested = pause;
       } catch (error) {
         this.handleApiError(error, "操作失败");
       }

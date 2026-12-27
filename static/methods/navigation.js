@@ -4,6 +4,13 @@
   const { mergeLogs } = window.TgcsLogList;
   const uiMethods = {
     syncModeFromStatus(status) {
+      // 后台任务摘要始终取自服务端。只给刚刷新的空表单回填参数，保留其他标签页的草稿。
+      if (status.params && !status.starting) {
+        if (!this.syncForm.source_id && !this.syncForm.target_id && !this.syncForm.json_path) {
+          Object.assign(this.syncForm, status.params, {force_send:'0'});
+        }
+        return;
+      }
       const rawMode = String(status?.mode || "").trim().toLowerCase();
       if (rawMode === "api" || rawMode === "json" || rawMode === "clone") {
         this.syncForm.mode = rawMode;
@@ -50,13 +57,14 @@
         if (view === "home" && this.isSinglePage && !this.workspaceLogsOpened) this.scrollLogsToBottom();
       });
     },
-    selectWorkspace(section) {
+    selectWorkspace(section, locate = false) {
       if (!["history", "automatic", "filters", "logs"].includes(section)) return;
       this.workspaceSection = section;
       this.currentView = "home";
       history.replaceState(null, "", location.pathname + location.search + "#" + section);
       this.$nextTick(() => {
         const panel = document.getElementById("workspace-" + section);
+        if (locate && this.isSinglePage) panel?.scrollIntoView({block:"start"});
         const heading = panel?.querySelector("h2");
         if (heading) {
           heading.tabIndex = -1;

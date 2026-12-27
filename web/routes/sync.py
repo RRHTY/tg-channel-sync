@@ -12,9 +12,11 @@ from services.sync_services import format_channel_check_error
 from services.sync_services import normalize_channel_username
 from services.sync_services import resolve_chat_id
 from sync_worker.runtime import sync_state
+from sync_worker.runtime.control import run
 from sync_worker.runtime.result import SyncResult
 from fastapi import APIRouter
 from web import runtime
+from storage import recovery
 from .recovery import RetrySelection, router as review_router
 
 router = APIRouter()
@@ -26,12 +28,14 @@ async def pause_sync():
     if not sync_state["is_syncing"] or sync_state.get("starting") or sync_state["stop_requested"]:
         return {"status": "error", "message": "当前没有运行中的任务"}
     sync_state["pause_requested"] = True
+    run.interrupt()
     return {"status": "success"}
 
 
 @router.post("/api/resume_sync")
 async def resume_sync():
     sync_state["pause_requested"] = False
+    run.interrupt()
     return {"status": "success"}
 
 
@@ -39,6 +43,7 @@ async def resume_sync():
 async def stop_sync():
     if sync_state["is_syncing"]:
         sync_state["stop_requested"] = True
+        run.interrupt()
         return {"status": "success", "message": "已下发中断指令"}
     return {"status": "error", "message": "当前没有运行中的任务"}
 
@@ -77,6 +82,7 @@ async def _run_reserved_sync(sync_func, *args, account=None, owner=0, **kwargs):
         raise
     finally:
         sync_state.update(is_syncing=False, starting=False, stop_requested=False)
+        run.notify()
 
 
 @router.post("/api/start_sync")
@@ -166,11 +172,15 @@ async def start_sync(
             if isinstance(resolved_target, int) and resolved_target >= -1:
                 raise ValueError("请在接收类型中选择私聊或收藏夹")
         if retry:
+            if mode == "json":
+                from sync_worker.json_import.process import resolve_json_source
+                retry._json_source = await resolve_json_source(json_data, json_source_username)
+                resolved_source = retry._json_source[0]
             actual_owner = db.get_mapping_owner_id(-1) if is_saved_target else owner
             if (retry.owner != actual_owner or retry.target != (-1 if is_saved_target else resolved_target)
                     or (resolved_source is not None and retry.source != resolved_source)):
                 return {"status": "error", "message": "补发来源、接收方或账号不匹配，请检查历史同步参数"}
-        if resolved_source is not None and resolved_source == resolved_target:
+        if mode != "json" and resolved_source is not None and resolved_source == resolved_target:
             return {"status": "error", "message": "来源和接收方不能相同"}
     except Exception as exc:
         message = format_channel_check_error(exc)
@@ -183,7 +193,26 @@ async def start_sync(
         json_media_group_window_seconds,
     )
 
+    if retry:
+        try:
+            wanted = await recovery.retry_ids(retry.scope, retry.ids)
+        except ValueError as exc:
+            return {"status": "error", "message": str(exc)}
+        if mode == "json" and sum(m.get("id") in wanted for m in json_data["messages"]) != len(wanted):
+            return {"status": "error", "message": "导出文件未包含所选消息，请检查文件"}
+
     sync_func = await runtime._ensure_process_master_sync_loaded()
+    # 只保留运行所需的表单字段，供新打开的页面和补发使用。
+    params = dict(
+        mode=mode, sender=sender, delay=delay, source_type=source_type, target_type=target_type,
+        source_id="" if source_type == "saved" or mode == "json" else str(source_id),
+        target_id="" if is_saved_target else str(target_id), start_id=start_id or "", end_id=end_id or "",
+        json_path=json_path if mode == "json" else "", json_source_username=json_source_username if mode == "json" else "",
+        json_media_group_window_seconds=json_media_group_window_seconds, force_send="0",
+        hash_perturb="1" if hash_perturb == "1" and not owner else "0",
+        clone_fallback_to_user="1" if clone_fallback_to_user == "1" else "0",
+    )
+    sync_state.update(params=params, result=None, retry_count=len(retry.ids) if retry else 0)
     background_tasks.add_task(
         _run_reserved_sync,
         sync_func,
