@@ -118,6 +118,32 @@ class HistoryDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
         for mid in (1, 2):
             self.assertIsNone(await database.get_message_delivery(10, mid, 20))
 
+    async def test_progress_visible_during_interval_before_next_send(self):
+        from sync_worker.runtime.control import run
+
+        for album in (None, 7):
+            with self.subTest(album=album):
+                items = self.messages()
+                for item in items:
+                    item.empty, item.media_group_id = False, album
+                app = SimpleNamespace(copy_message=AsyncMock(return_value=SimpleNamespace(id=901)),
+                                      send_media_group=AsyncMock(return_value=[SimpleNamespace(id=902), SimpleNamespace(id=903)]))
+                intervals = []
+
+                async def stop_in_interval(seconds):
+                    intervals.append((seconds, run.snapshot()["sent"]))
+                    history.sync_state["stop_requested"] = True
+
+                target = "-1002" if album else "-1003"
+                with patch.object(history.bot_engine, "pyro_user_app", app), \
+                     patch.object(history, "resolve_chat_id", AsyncMock(side_effect=lambda bot, ref: int(ref))), \
+                     patch.object(history, "_safe_get_messages", AsyncMock(return_value=items)), \
+                     patch.object(history.asyncio, "sleep", stop_in_interval):
+                    await history.process_master_sync("api", "user", "-1001", target, 5, 1, 2, "")
+                self.assertEqual(intervals, [(5, 2 if album else 1)])
+                self.assertEqual(app.copy_message.await_count + app.send_media_group.await_count, 1)
+                self.assertEqual(history.sync_state["result"]["status"], "stopped")
+
     async def test_retry_fetches_only_confirmed_failures_and_skips_prior_success(self):
         from storage import recovery
         from web.routes.recovery import RetrySelection

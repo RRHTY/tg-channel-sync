@@ -739,7 +739,8 @@ async def sync_single_message(
         await log_sync_error(f"单条同步异常 ID {msg.id}", exc)
         result = SYNC_RESULT_FAILED
 
-    await asyncio.sleep(safe_delay)
+    if safe_delay:
+        await asyncio.sleep(safe_delay)
     return result
 
 
@@ -1188,7 +1189,8 @@ async def _send_media_group(
 
     if result == SYNC_RESULT_FAILED and sync_state["stop_requested"]:
         return SYNC_RESULT_STOPPED
-    await asyncio.sleep(safe_delay)
+    if safe_delay:
+        await asyncio.sleep(safe_delay)
     return result
 
 
@@ -1395,6 +1397,8 @@ async def _run_master_sync(
                 if sync_state["stop_requested"]:
                     break
                 await checkpoint()
+                # 历史任务先记录本次结果再等发送间隔，避免进度落后一条。
+                # 自动轮询仍由单条和相册的发送函数自行等待。
                 if len(group) == 1:
                     result = await sync_single_message(
                         mode,
@@ -1404,7 +1408,7 @@ async def _run_master_sync(
                         source_id,
                         target_id,
                         group[0],
-                        safe_delay,
+                        0,
                         force_send,
                         hash_perturb=hash_perturb,
                         clone_fallback_to_user=clone_fallback_to_user,
@@ -1422,7 +1426,7 @@ async def _run_master_sync(
                         source_id,
                         target_id,
                         group,
-                        safe_delay,
+                        0,
                         force_send,
                         hash_perturb=hash_perturb,
                         clone_fallback_to_user=clone_fallback_to_user,
@@ -1430,6 +1434,8 @@ async def _run_master_sync(
                         chat_id=chat_id,
                         outcome=outcome,
                     )
+                if result in (SYNC_RESULT_SENT_MAPPED, SYNC_RESULT_FAILED):
+                    await asyncio.sleep(safe_delay)
         else:
             await process_json_sync(
                 sender,

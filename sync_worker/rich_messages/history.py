@@ -97,7 +97,8 @@ async def copy_unreadable_history_message(mode, app, source_id, target_id, messa
                              force_send=force_send, owner_user_id=delivery.owner_user_id,
                              sender_identity=get_sender_identity(app if mode == "api" or sender == "user" else bot))
         await db.add_msg_log("API_SEND", f"源:[{source_id}] 消息ID:{message.id} | 目标:[{target_id}] 新ID:{sent.message_id} | 富消息同步成功")
-        await asyncio.sleep(safe_delay)
+        if safe_delay:
+            await asyncio.sleep(safe_delay)
         return "sent_mapped"
     except SyncDeliveryPendingError:
         await db.add_msg_log("API_SEND_UNCONFIRMED", f"消息ID:{message.id} | 上次发送结果待确认，未重复发送")
