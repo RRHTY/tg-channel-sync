@@ -49,6 +49,8 @@ from ..runtime import (
     count_unmapped_group, record_success, sync_state, update_state_and_check_skip,
 )
 from ..runtime.result import SyncResult
+from ..runtime.control import run, checkpoint
+from storage import delivery_batch
 from ..senders import build_bot_media_group, build_user_media_group, send_user_media_group
 from .grouping import _json_group_family, group_json_messages
 from .helpers import (
@@ -117,10 +119,11 @@ def _scan_json_import_media_groups(groups: list[list[dict]], json_dir: str, send
             media_path, _, _ = resolve_json_media(item, json_dir)
             if not media_path:
                 continue
-            if not os.path.exists(media_path):
+            try:
+                file_size = os.path.getsize(media_path)
+            except OSError:
                 stats["missing_files"] += 1
                 continue
-            file_size = os.path.getsize(media_path)
             stats["media_files"] += 1
             group_file_sizes.append(file_size)
             if file_size > stats["largest_file_bytes"]:
@@ -256,7 +259,7 @@ async def _prepare_json_media_path(media_path: str, media_type: str, msg_id: int
     return await prepare_json_media_for_send(media_path, media_type, msg_id, hash_perturb, temp_dir=TEMP_DIR)
 
 
-async def _send_json_text_parts_via_user(chat_id, text_parts, reply_to_id):
+async def _send_json_text_parts_via_user(chat_id, text_parts, reply_to_id, *, initial=False):
     app = bot_engine.pyro_user_app
     if not getattr(app, "is_initialized", False):
         raise JsonSyncFatalError("Bot 发送失败，且辅助账号未登录，无法回退发送文本消息")
@@ -271,7 +274,7 @@ async def _send_json_text_parts_via_user(chat_id, text_parts, reply_to_id):
                 **({"reply_to_message_id": part_reply_to_id} if part_reply_to_id else {}),
             ),
             action_label=f"文本消息 -> 辅助账号发送 {index + 1}/{len(text_parts)}",
-            retry_unknown_errors=False,
+            retry_unknown_errors=False, defer_flood=initial and index == 0,
             stop_client=app,
         )
         if sent is None:
@@ -374,14 +377,14 @@ async def _send_json_single_via_user(chat_id, media_type, media_path, caption, r
             progress=build_pyro_progress_callback(tracker, file_label, total_bytes=os.path.getsize(media_path), client=app),
         ),
         action_label=f"消息 -> 辅助账号重传 [{os.path.basename(media_path)}]",
-        retry_unknown_errors=False,
+        retry_unknown_errors=False, defer_flood=True,
         stop_client=app,
     )
     return SentResult(sent, sender_identity(app)) if sent is not None else None
 
 
 async def _send_json_text_via_user(chat_id, text, reply_to_id):
-    return await _send_json_text_parts_via_user(chat_id, _split_json_text_for_send(text), reply_to_id)
+    return await _send_json_text_parts_via_user(chat_id, _split_json_text_for_send(text), reply_to_id, initial=True)
 
 
 def _json_media_group_items(file_entries, rewritten_captions):
@@ -393,11 +396,12 @@ def _json_media_group_items(file_entries, rewritten_captions):
     return group_items, normalized_captions
 
 
-async def _send_json_group_via_user(group, chat_id, rewritten_captions, file_entries, reply_to_id):
+async def _send_json_group_via_user(group, chat_id, rewritten_captions, file_entries, reply_to_id, total_bytes=None):
     app = bot_engine.pyro_user_app
     if not getattr(app, "is_initialized", False):
         raise JsonSyncFatalError("Bot 上传体积超限，且辅助账号未登录，无法回退发送媒体组")
-    total_bytes = sum(os.path.getsize(path) for _, path, _ in file_entries)
+    if total_bytes is None:
+        total_bytes = sum(os.path.getsize(path) for _, path, _ in file_entries)
     tracker = SharedUploadProgressTracker("上传媒体组 [改用辅助账号]", total_bytes)
     group_items, normalized_captions = _json_media_group_items(file_entries, rewritten_captions)
     spoiler_flags = [has_media_spoiler(item, media_type, "json") for item, _, media_type in file_entries]
@@ -415,7 +419,7 @@ async def _send_json_group_via_user(group, chat_id, rewritten_captions, file_ent
         sent = await _execute_with_retry(
             lambda: send_user_media_group(app, **kwargs),
             action_label=f"媒体组 -> 辅助账号重传 [{len(file_entries)} 项]",
-            retry_unknown_errors=False,
+            retry_unknown_errors=False, defer_flood=True,
             stop_client=app,
         )
         return SentResult(sent, sender_identity(app)) if sent is not None else None
@@ -436,17 +440,28 @@ class _JsonMediaGroupPreparation:
     spoiler_flags: list[bool]
     prepared_temp_paths: list[str]
     rewritten_captions: list[str]
-    total_bytes: int
+    file_sizes: list[int]
 
 
-async def _prepare_json_media_group(group, json_dir, source_scope_id, link_context, hash_perturb, include_external_source_header, prepared_temp_paths):
+async def _album_member(item, json_dir):
+    # 使用导出时的文件名做过滤，准备发送时复用路径和替换后的说明。
+    path, kind, _ = resolve_json_media(item, json_dir)
+    text = build_json_text(item, include_external_source_header=False)
+    drop, caption = await db.apply_message_filters(text, True, os.path.basename(str(path or "")))
+    return drop, (path, kind, caption)
+
+
+async def _prepare_json_media_group(group, json_dir, source_scope_id, link_context, hash_perturb,
+                                    include_external_source_header, prepared_temp_paths, members=None):
+    if members is None:
+        members = [(await _album_member(item, json_dir))[1] for item in group]
     first_msg = group[0]
     group_family = _json_group_family(first_msg)
     file_entries = []
     spoiler_flags = []
     rewritten_captions = []
-    total_bytes = 0
-    raw_captions = [build_json_text(item, include_external_source_header=False) for item in group]
+    file_sizes = []
+    raw_captions = [entry[2] for entry in members]
     visual_header_index = None
     if group_family == "visual" and include_external_source_header:
         for caption_index, caption_text in enumerate(raw_captions):
@@ -456,29 +471,27 @@ async def _prepare_json_media_group(group, json_dir, source_scope_id, link_conte
 
     for index, item in enumerate(group):
         item_id = int(item.get("id") or 0)
-        media_path, media_type, _ = resolve_json_media(item, json_dir)
+        media_path, media_type, caption_html = members[index]
         if not media_path or not os.path.exists(media_path):
             await db.add_msg_log("JSON_MEDIA_MISSING", f"消息ID:{item_id} | 媒体组文件不存在，已改为逐条发送")
             return None
-        original_file_name = os.path.basename(media_path)
         media_path, created_temp = await _prepare_json_media_path(media_path, media_type, item_id, hash_perturb)
         if created_temp:
             prepared_temp_paths.append(media_path)
-        total_bytes += os.path.getsize(media_path)
+        file_sizes.append(os.path.getsize(media_path))
         file_entries.append((item, media_path, media_type))
         spoiler_flags.append(has_media_spoiler(item, media_type, "json"))
 
         should_add_source_header = include_external_source_header and (
             group_family != "visual" or visual_header_index == index
         )
-        _, caption_html = await db.apply_message_filters(raw_captions[index], True, original_file_name)
         caption_html = prepend_source_header_html(caption_html, item, enabled=should_add_source_header)
         caption_html, rewrite_count = await rewrite_message_links(caption_html, source_scope_id, link_context)
         if rewrite_count:
             await db.add_msg_log("JSON_LINK_REWRITE", f"消息ID:{item_id} | 命中 {rewrite_count} 个链接改写")
         rewritten_captions.append(caption_html)
 
-    return _JsonMediaGroupPreparation(file_entries, spoiler_flags, prepared_temp_paths, rewritten_captions, total_bytes)
+    return _JsonMediaGroupPreparation(file_entries, spoiler_flags, prepared_temp_paths, rewritten_captions, file_sizes)
 
 async def send_json_media_group(
     group,
@@ -492,42 +505,90 @@ async def send_json_media_group(
     hash_perturb: bool = False,
     include_external_source_header: bool = False,
     chat_id: int | None = None,
+    *, settings=None, outcome=None,
 ):
     # chat_id 为实际发送目的地（收藏夹目标 = 当前辅助账号 own id），target_id 为 DB 键（sentinel）。
     if chat_id is None:
         chat_id = target_id
-    group_ids = [int(item.get("id") or 0) for item in group]
-    first_msg = group[0]
-    first_id = group_ids[0] if group_ids else 0
-    try:
-        if not force_send:
-            pending_ids = []
-            for msg_id in group_ids:
-                if await db.get_message_delivery(source_scope_id, msg_id, target_id):
-                    pending_ids.append(msg_id)
-            if pending_ids:
-                raise SyncDeliveryPendingError(source_scope_id, target_id, pending_ids)
-        if await update_state_and_check_skip(source_scope_id, target_id, first_id, "[JSON媒体组]", force_send=force_send):
-            return JSON_GROUP_SKIPPED
-    except SyncDeliveryPendingError as exc:
-        await db.add_msg_log("JSON_GROUP_SEND_UNMAPPED", f"媒体组消息ID:{exc.msg_ids} | 发送结果待确认，请核对目标频道后决定是否强制重发")
-        count_unmapped_group()
-        return JSON_GROUP_SENT_UNMAPPED
+    settings = settings or {}
+    group_ids = [int(item["id"]) for item in group]
+    owner = db.get_mapping_owner_id(target_id)
+    if not force_send:
+        # 先识别结果不确定的成员，不能拿第一条的成功记录代替整组。
+        uncertain = []
+        mapped = 0
+        for mid in group_ids:
+            cached = delivery_batch.lookup(source_scope_id, target_id, owner, mid)
+            if cached:
+                if cached[0] == "mapped":
+                    mapped += 1
+                elif cached[0] != "new":
+                    uncertain.append(mid)
+            elif await db.get_message_delivery(source_scope_id, mid, target_id):
+                uncertain.append(mid)
+        if uncertain:
+            await db.add_msg_log("JSON_GROUP_SEND_UNMAPPED", f"媒体组消息ID:{uncertain} | 发送结果待确认，未重复发送")
+            count_unmapped_group()
+            sync_state["current"] += len(group)
+            if outcome:
+                outcome.record(JSON_GROUP_SENT_UNMAPPED, len(group))
+            return JSON_GROUP_SENT_UNMAPPED
 
+    if not force_send and mapped == len(group_ids):
+        sync_state["current"] += len(group)
+        sync_state["skipped"] += len(group)
+        if outcome:
+            outcome.record(JSON_GROUP_SKIPPED, len(group))
+        return JSON_GROUP_SKIPPED
+
+    pending, members = [], []
+    before = sync_state["current"], sync_state["skipped"]
     for item in group:
-        item_id = int(item.get("id") or 0)
-        msg_type, _ = get_msg_meta(item, "json")
-        text = build_json_text(item, include_external_source_header=False)
-        media_path, _, _ = resolve_json_media(item, json_dir)
-        file_name = os.path.basename(str(media_path or ""))
-        should_skip, _ = await db.apply_message_filters(text, msg_type != "text", file_name)
-        if should_skip:
-            await db.add_msg_log(
-                "JSON_DROP_REGEX",
-                f"媒体组消息ID:{group_ids} | 命中消息ID:{item_id} | 已被正则过滤拦截",
-            )
+        _, key = get_msg_meta(item, "json")
+        if settings.get(key, "1") == "0":
+            sync_state["current"] += 1
+            continue
+        mid = int(item["id"])
+        drop, member = await _album_member(item, json_dir)
+        if drop:
+            await db.add_msg_log("JSON_DROP_REGEX", f"媒体组消息ID:{group_ids} | 命中消息ID:{mid} | 已被正则过滤拦截")
+            sync_state["current"] = before[0] + len(group)
+            if outcome:
+                outcome.record(JSON_GROUP_SKIPPED, len(group))
             return JSON_GROUP_SKIPPED
+        try:
+            if await update_state_and_check_skip(source_scope_id, target_id, mid, "[JSON媒体组]", force_send=force_send):
+                continue
+        except SyncDeliveryPendingError:
+            if outcome:
+                outcome.record(JSON_GROUP_SENT_UNMAPPED, len(group))
+            return JSON_GROUP_SENT_UNMAPPED
+        pending.append(item)
+        members.append(member)
 
+    if not pending:
+        result = JSON_GROUP_SKIPPED
+    elif len(pending) == 1:
+        result = None
+    else:
+        result = await _deliver_album(pending, members, target_id, json_dir, source_scope_id, force_send,
+                                      link_context, sender, clone_fallback_to_user, hash_perturb,
+                                      include_external_source_header, chat_id)
+    if result is None:
+        # 只剩一项或文件缺失，交给逐条路径重新计数。
+        sync_state["current"], sync_state["skipped"] = before
+    elif outcome:
+        outcome.record(JSON_GROUP_SKIPPED, len(group) - len(pending))
+        outcome.record("sent_mapped" if isinstance(result, list) else result, len(pending),
+                       ids=(int(item["id"]) for item in pending))
+    return result
+
+
+async def _deliver_album(group, members, target_id, json_dir, source_scope_id, force_send,
+                         link_context, sender, clone_fallback_to_user, hash_perturb,
+                         include_external_source_header, chat_id):
+    group_ids = [int(item["id"]) for item in group]
+    first_msg, first_id = group[0], group_ids[0]
     sent_ids = []
     prepared_temp_paths = []
     delivery = None
@@ -540,7 +601,7 @@ async def send_json_media_group(
             link_context,
             hash_perturb,
             include_external_source_header,
-            prepared_temp_paths,
+            prepared_temp_paths, members,
         )
         if preparation is None:
             return None
@@ -548,7 +609,8 @@ async def send_json_media_group(
         spoiler_flags = preparation.spoiler_flags
         prepared_temp_paths = preparation.prepared_temp_paths
         rewritten_captions = preparation.rewritten_captions
-        total_bytes = preparation.total_bytes
+        file_sizes = preparation.file_sizes
+        total_bytes = sum(file_sizes)
 
         reply_to_id = await resolve_reply_target(
             source_scope_id,
@@ -558,7 +620,6 @@ async def send_json_media_group(
             first_id,
         )
         delivery = DeliveryGuard(source_scope_id, target_id, group_ids, force_send=force_send)
-        file_sizes = [os.path.getsize(path) for _, path, _ in file_entries]
         upload_target = await _select_json_upload_target(
             sender,
             file_sizes,
@@ -568,7 +629,7 @@ async def send_json_media_group(
         sent_group = None
 
         if upload_target["sender"] == "user":
-            sent_group = await delivery.send(lambda: _send_json_group_via_user(group, chat_id, rewritten_captions, file_entries, reply_to_id))
+            sent_group = await delivery.send(lambda: _send_json_group_via_user(group, chat_id, rewritten_captions, file_entries, reply_to_id, total_bytes))
         else:
             for _ in range(3):
                 if sync_state["stop_requested"]:
@@ -596,7 +657,7 @@ async def send_json_media_group(
                     if _is_request_entity_too_large(exc):
                         if _json_should_fallback_to_user(sender, clone_fallback_to_user):
                             await db.add_msg_log("JSON_FALLBACK", f"组首消息ID:{first_id} | Bot 上传体积超限，已改用辅助账号发送媒体组")
-                            sent_group = await delivery.send(lambda: _send_json_group_via_user(group, chat_id, rewritten_captions, file_entries, reply_to_id))
+                            sent_group = await delivery.send(lambda: _send_json_group_via_user(group, chat_id, rewritten_captions, file_entries, reply_to_id, total_bytes))
                             break
                         raise
                     retry_after = _parse_retry_after_seconds(exc)
@@ -610,7 +671,7 @@ async def send_json_media_group(
                         )
                         if upload_target["sender"] == "user":
                             await db.add_msg_log("JSON_FALLBACK", f"组首消息ID:{first_id} | Bot 频控，已切换辅助账号发送媒体组")
-                            sent_group = await delivery.send(lambda: _send_json_group_via_user(group, chat_id, rewritten_captions, file_entries, reply_to_id))
+                            sent_group = await delivery.send(lambda: _send_json_group_via_user(group, chat_id, rewritten_captions, file_entries, reply_to_id, total_bytes))
                             break
                         continue
                     if bot_engine.should_disable_upload_bot_for_error(exc):
@@ -623,13 +684,13 @@ async def send_json_media_group(
                         )
                         if upload_target["sender"] == "user":
                             await db.add_msg_log("JSON_FALLBACK", f"组首消息ID:{first_id} | 当前 Bot 已失效，已切换辅助账号发送媒体组")
-                            sent_group = await delivery.send(lambda: _send_json_group_via_user(group, chat_id, rewritten_captions, file_entries, reply_to_id))
+                            sent_group = await delivery.send(lambda: _send_json_group_via_user(group, chat_id, rewritten_captions, file_entries, reply_to_id, total_bytes))
                             break
                         continue
                     raise
             if sent_group is None and not sync_state["stop_requested"] and _json_should_fallback_to_user(sender, clone_fallback_to_user):
                 await db.add_msg_log("JSON_FALLBACK", f"组首消息ID:{first_id} | Bot 发送失败，已改用辅助账号发送媒体组")
-                sent_group = await delivery.send(lambda: _send_json_group_via_user(group, chat_id, rewritten_captions, file_entries, reply_to_id))
+                sent_group = await delivery.send(lambda: _send_json_group_via_user(group, chat_id, rewritten_captions, file_entries, reply_to_id, total_bytes))
 
         if sent_group is None:
             if sync_state["stop_requested"]:
@@ -759,6 +820,11 @@ async def process_json_sync(
         target_id,
         source_username_override=source_username,
     )
+    requested = await run.bind(source_scope_id, target_id) if run.outcome is outcome else None
+    if requested:
+        messages = [msg for msg in messages if msg.get("id") in requested]
+        if len(messages) != len(requested):
+            raise JsonSyncFatalError("导出文件未包含所选消息，请检查文件")
     sync_state["total"] = len(messages)
     warned_media_groups = False
     warned_link_rewrite = False
@@ -775,7 +841,13 @@ async def process_json_sync(
     scan = await asyncio.to_thread(_scan_json_import_media_groups, grouped_messages, json_dir, sender)
     await _log_json_import_scan(scan)
 
-    for group in grouped_messages:
+    for index, group in enumerate(grouped_messages):
+        if sync_state["stop_requested"]:
+            break
+        await checkpoint()
+        if run.outcome is outcome and not force_send and index % 40 == 0:
+            await delivery_batch.preload(source_scope_id, target_id,
+                [int(item.get("id") or 0) for batch in grouped_messages[index:index+40] for item in batch])
         if sync_state["stop_requested"]:
             break
         if len(group) > 1:
@@ -794,22 +866,19 @@ async def process_json_sync(
                 clone_fallback_to_user,
                 hash_perturb,
                 include_external_source_header,
-                chat_id=chat_id,
+                chat_id=chat_id, settings=settings, outcome=outcome,
             )
             if result is not None:
-                if result in (JSON_GROUP_SKIPPED, JSON_GROUP_SENT_UNMAPPED, JSON_GROUP_FAILED):
-                    outcome.record(result, len(group))
-                elif len(result) == len(group) and all(result):
-                    outcome.record("sent_mapped", len(group))
-                else:
-                    outcome.record("sent_unmapped", len(group))
-                sync_state["current"] += max(0, len(group) - 1)
-                await asyncio.sleep(safe_delay)
+                if result != JSON_GROUP_SKIPPED:
+                    await asyncio.sleep(safe_delay)
                 continue
         for msg in group:
+            await checkpoint()
             if sync_state["stop_requested"]:
                 break
             if msg.get("type") != "message":
+                sync_state["current"] += 1
+                outcome.record("skipped")
                 continue
 
             msg_id = msg.get("id", 0)
@@ -821,8 +890,9 @@ async def process_json_sync(
                     json_dir=json_dir, include_external_source_header=include_external_source_header,
                     hash_perturb=hash_perturb, user=bot_engine.pyro_user_app,
                 )
-                outcome.record(result)
-                await asyncio.sleep(safe_delay)
+                outcome.record(result, ids=[msg_id])
+                if result != "skipped":
+                    await asyncio.sleep(safe_delay)
                 continue
             msg_type, sync_key = get_msg_meta(msg, "json")
             if settings.get(sync_key, "1") == "0":
@@ -879,9 +949,9 @@ async def process_json_sync(
             delivery = DeliveryGuard(source_scope_id, target_id, [msg_id], force_send=force_send)
 
             try:
-                if media_path and not os.path.exists(media_path):
-                    raise FileNotFoundError(f"媒体文件不存在: {media_path}")
-                if media_path and os.path.exists(media_path):
+                if media_path:
+                    if not os.path.exists(media_path):
+                        raise FileNotFoundError(f"媒体文件不存在: {media_path}")
                     media_path, created_temp = await _prepare_json_media_path(media_path, media_type, msg_id, hash_perturb)
                     file_size = os.path.getsize(media_path)
                     caption = text if text else None
@@ -1153,7 +1223,7 @@ async def process_json_sync(
                         raise RuntimeError("文本发送未返回结果")
                     sent_id = _get_sent_message_id(sent)
                 else:
-                    outcome.record("failed")
+                    outcome.record("failed", ids=[msg_id])
                     await db.add_msg_log("JSON_MEDIA_MISSING", f"消息ID:{msg_id} | 没有可发送的媒体或文本")
                     continue
 
@@ -1167,7 +1237,7 @@ async def process_json_sync(
                 outcome.record("sent_mapped")
                 await db.add_msg_log("JSON_SEND", f"消息ID:{msg_id} | 目标:[{target_id}] 新ID:{sent_id} | 上传成功")
             except JsonSyncFatalError as exc:
-                outcome.record("failed")
+                outcome.record("failed", ids=[msg_id])
                 await log_sync_error(f"JSON 致命错误 ID {msg_id}", exc)
                 raise
             except SyncMappingPersistenceError:
@@ -1183,7 +1253,7 @@ async def process_json_sync(
                     outcome.record("sent_unmapped")
                     await db.add_msg_log("JSON_SEND_UNMAPPED", f"消息ID:{msg_id} | 发送后回包解析失败，请核对目标频道")
                     continue
-                outcome.record("failed")
+                outcome.record("failed", ids=[msg_id])
                 if isinstance(exc, (SyncNetworkRetryExhaustedError, SyncDeliveryPendingError, SyncMappingPersistenceError)):
                     raise
                 await log_sync_error(f"JSON 消息上传失败 ID {msg_id}", exc)

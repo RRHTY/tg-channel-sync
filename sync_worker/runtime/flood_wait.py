@@ -7,18 +7,30 @@ import database as db
 
 
 async def wait_for_flood(seconds: int, msg_id: int, state: dict) -> None:
+    await wait_countdown(seconds, f"重试消息 {msg_id}", state, log=True)
+
+
+async def wait_countdown(seconds, action, state, *, log=False):
     deadline = monotonic() + seconds
     previous = state["current_text"]
-    await db.add_log("WARNING", f"Telegram 发送限速，等待 {seconds} 秒后重试消息 {msg_id}")
+    if log:
+        await db.add_log("WARNING", f"Telegram 发送限速，等待 {seconds} 秒后{action}")
+    visible = state["is_syncing"]
+    if visible:
+        state["waiting"] = True
     try:
         while not state["stop_requested"]:
+            if visible and state.get("pause_requested"):
+                from .control import checkpoint
+                await checkpoint()
             remaining = deadline - monotonic()
             if remaining <= 0:
                 return
-            if state["is_syncing"]:
-                state["current_text"] = f"Telegram 发送限速，{ceil(remaining)} 秒后重试消息 {msg_id}"
+            if visible:
+                state["current_text"] = f"Telegram 发送限速，{ceil(remaining)} 秒后{action}"
             await asyncio.sleep(min(1, remaining))
         raise asyncio.CancelledError
     finally:
-        if state["is_syncing"]:
+        if visible:
+            state["waiting"] = False
             state["current_text"] = previous

@@ -2,7 +2,7 @@
 (() => {
   const { FieldGroup, SenderIdentityOptions, HelpHint } = window.TgcsUi;
 const SyncPanel = {
-  components:{ FieldGroup, SenderIdentityOptions, HelpHint, ChatEndpoint:window.TgcsUi.ChatEndpoint },
+  components:{ SyncReview:window.TgcsComponents.SyncReview, FieldGroup, SenderIdentityOptions, HelpHint, ChatEndpoint:window.TgcsUi.ChatEndpoint },
   props:["status","form","stopping","starting","userAuth","hasLastParams","connected","presets"],
   data(){ return { hashPerturbByMode:{ clone:null, json:null }, presetName:'', selectedPreset:'' }; },
   computed:{
@@ -15,6 +15,7 @@ const SyncPanel = {
     needsLogin(){ return this.requiresAccount && !this.accountInitializing && this.userAuth?.status !== "authorized"; }
   },
   methods:{
+    duration(seconds){ return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n => String(n).padStart(2,"0")).join(":"); },
     selectMode(mode){
       const currentMode = this.form.mode;
       if(currentMode === "clone" || currentMode === "json") this.hashPerturbByMode[currentMode] = this.form.hash_perturb;
@@ -25,7 +26,8 @@ const SyncPanel = {
     }
   },
   template:`<div class="card history-workspace" id="history-sync">
-    <div class="panel-heading"><div><h2 class="panel-title">{{ $t('历史同步') }}</h2></div><div class="workspace-heading-actions"><span v-if="status.is_syncing" class="field-badge">{{ $t('运行中') }}</span><button type="button" class="text-action" @click="$emit('open-logs')">{{ $t('查看日志') }}</button></div></div>
+    <div class="panel-heading"><div><h2 class="panel-title">{{ $t('历史同步') }}</h2></div><div class="workspace-heading-actions"><span v-if="status.is_syncing" class="field-badge">{{ $t(status.paused ? '已暂停' : status.pause_requested ? '正在暂停' : '运行中') }}</span><button v-else type="button" class="text-action" :disabled="!connected || starting" @click="$refs.review.open()">{{ $t('补发与核对') }}</button><button type="button" class="text-action" @click="$emit('open-logs')">{{ $t('查看日志') }}</button></div></div>
+    <sync-review ref="review" :disabled="!connected || starting || status.is_syncing" @retry="$emit('start',form,$event)"></sync-review>
     <div v-if="!status.is_syncing" class="restore-bar"><button type="button" :title="$t('记录只保存在这个浏览器中')" :disabled="starting || !hasLastParams" @click="$emit('restore')" class="text-action">{{ $t('沿用上次填写内容') }}</button><button type="button" :disabled="starting || !hasLastParams" @click="$emit('forget')" class="text-action">{{ $t('清除记录') }}</button></div>
     <details class="compact-details preset-panel"><summary>{{ $t('任务预设') }}</summary>
       <fieldset class="form-surface" :disabled="status.is_syncing || starting">
@@ -34,7 +36,7 @@ const SyncPanel = {
         <div class="preset-row"><field-group label="已保存预设"><select v-model="selectedPreset" @change="presetName = selectedPreset" class="input-box"><option value="">{{ $t('选择预设') }}</option><option v-for="preset in presets" :key="preset.name" :value="preset.name">{{ preset.name }}</option></select></field-group><button type="button" class="btn-secondary" :disabled="!selectedPreset || !(presets || []).some(p => p.name === selectedPreset)" @click="$emit('load-preset', selectedPreset)">{{ $t('填入预设') }}</button><button type="button" class="delete-action" :disabled="!selectedPreset || !(presets || []).some(p => p.name === selectedPreset)" @click="$emit('delete-preset', selectedPreset); selectedPreset = ''; presetName = ''">{{ $t('删除预设') }}</button></div>
       </fieldset>
     </details>
-    <fieldset class="form-surface" :disabled="status.is_syncing || starting" :class="{ 'opacity-50': status.is_syncing || starting }">
+    <fieldset class="form-surface" :disabled="status.is_syncing || starting">
       <div class="mode-controls"><div class="mode-switch" :aria-label="$t('同步模式')"><button type="button" @click="selectMode('json')" class="mode-button" :class="{ 'mode-button-active': form.mode === 'json' }">{{ $t('JSON 导入') }}</button><button type="button" @click="selectMode('api')" class="mode-button" :class="{ 'mode-button-active': form.mode === 'api' }">{{ $t('API复制') }}</button><button type="button" @click="selectMode('clone')" class="mode-button" :class="{ 'mode-button-active': form.mode === 'clone' }">{{ $t('下载重传') }}</button></div><help-hint label="同步模式" :text="modeHint"></help-hint></div>
       <p v-if="accountInitializing" class="text-sm text-gray-500" role="status">{{ $t('正在连接 Telegram 账号，请稍候…') }}</p>
       <p v-else-if="needsLogin" class="inline-warning">{{ $t('请先登录 Telegram 账号才能使用此功能。') }}<button type="button" class="text-action" @click="$emit('open-settings')">{{ $t('前往设置登录') }}</button></p>
@@ -52,8 +54,28 @@ const SyncPanel = {
         <label class="choice-card"><input type="checkbox" v-model="form.force_send" true-value="1" false-value="0"><span class="choice-copy-inline"><span class="choice-title">{{ $t('重新发送已同步的消息') }}</span><span class="choice-description">{{ $t('会产生重复消息') }}</span></span></label>
       </div></div>
     </fieldset>
-<div class="sync-action-row">    <div v-if="status.is_syncing || status.result" class="progress-shell"><template v-if="status.is_syncing"><div class="sync-progress-meta mb-2 flex justify-between text-xs font-semibold"><span>{{ $t(modeLabel) }}</span><span>{{ status.current }} / {{ status.total }}</span></div><div class="sync-progress-track mb-3"><div class="sync-progress-value" :style="{ width: (status.total > 0 ? status.current / status.total * 100 : 0) + '%' }"></div></div><p class="break-all text-xs text-slate-500">{{ status.current_text ? status.current_text : $t('已跳过 {count} 条', { count:status.skipped || 0 }) }}</p></template><div v-else-if="status.result" role="status" class="text-sm"><p>{{ $t('{result} · 成功 {sent} · 跳过 {skipped} · 失败 {failed}', { result:$t(status.result.label), sent:status.result.sent, skipped:status.result.skipped, failed:status.result.failed }) }}</p><p v-if="status.result.unmapped" class="text-amber-700">{{ $t('{count} 条无法确认是否发送成功；再次运行可能重复发送。', { count:status.result.unmapped }) }}</p><p v-if="status.result.failed_batches" class="text-amber-700">{{ $t('{count} 批消息读取失败，详见日志。', { count:status.result.failed_batches }) }}</p><p v-if="status.result.error" class="break-all text-red-600">{{ $tm(status.result.error) }}</p></div><div v-else class="flex min-h-[56px] items-center text-xs text-slate-400">{{ $t('等待任务') }}</div></div>
-<div class="sync-submit">    <button v-if="!status.is_syncing" type="button" :disabled="starting || !connected" @click="$emit('start', form)" class="btn-primary">{{ $t(starting ? '启动中…' : (!connected ? '等待连接恢复' : '开始同步')) }}</button><button v-else-if="stopping" type="button" class="btn-primary !bg-red-600">{{ $t('正在停止') }}<span class="dot-anim"></span></button><button v-else type="button" :disabled="!connected" @click="$emit('stop')" class="btn-primary !bg-red-600">{{ $t('停止同步') }}</button>
+    <div class="sync-action-row">
+      <div v-if="status.is_syncing || status.result" class="progress-shell">
+        <template v-if="status.is_syncing">
+          <div class="task-stats">
+            <b>{{ $t(status.retrying ? '补发' : modeLabel) }} · {{ status.completed ?? status.current }}<template v-if="!status.discovering && status.total"> / {{ status.total }}</template></b>
+            <span>{{ $t('成功') }} {{ status.sent || 0 }}</span>
+            <span>{{ $t('跳过') }} {{ status.skipped || 0 }}</span>
+            <span :class="{'text-red-600':status.failed}">{{ $t('失败') }} {{ status.failed || 0 }}</span>
+            <span v-if="status.unmapped">{{ $t('待核对') }} {{ status.unmapped }}</span>
+          </div>
+          <div v-if="status.total && !status.discovering" class="sync-progress-track"><div class="sync-progress-value" :style="{width:Math.min(100,100*(status.completed ?? status.current)/status.total)+'%'}"></div></div>
+          <div class="task-stats task-time">
+            <span>{{ $t('用时') }} {{ duration(status.elapsed || 0) }}</span>
+            <span v-if="status.per_minute">{{ $t('{n} 条/分',{n:status.per_minute}) }}</span>
+            <span v-if="status.eta != null">{{ $t('预计剩余') }} {{ duration(status.eta) }}</span>
+            <span class="task-detail" :title="status.current_text">{{ status.paused ? $t('已暂停') : status.current_text }}</span>
+          </div>
+        </template>
+        <div v-else-if="status.result" role="status" class="text-sm"><p>{{ $t('{result} · 成功 {sent} · 跳过 {skipped} · 失败 {failed}', { result:$t(status.result.label), sent:status.result.sent, skipped:status.result.skipped, failed:status.result.failed }) }}</p><p v-if="status.result.unmapped" class="text-amber-700">{{ $t('{count} 条无法确认是否发送成功；再次运行可能重复发送。', { count:status.result.unmapped }) }}</p><p v-if="status.result.failed_batches" class="text-amber-700">{{ $t('{count} 批消息读取失败，详见日志。', { count:status.result.failed_batches }) }}</p><p v-if="status.result.error" class="break-all text-red-600">{{ $tm(status.result.error) }}</p></div><div v-else class="flex min-h-[56px] items-center text-xs text-slate-400">{{ $t('等待任务') }}</div></div>
+<div class="sync-submit" :class="{ 'task-controls':status.is_syncing && !stopping }">
+    <button v-if="status.is_syncing && !stopping" type="button" class="btn-secondary" :disabled="!connected || status.starting || status.stop_requested" @click="$emit('pause', !status.pause_requested)">{{ $t(status.pause_requested ? '继续' : '暂停') }}</button>
+    <button v-if="!status.is_syncing" type="button" :disabled="starting || !connected" @click="$emit('start', form)" class="btn-primary">{{ $t(starting ? '启动中…' : (!connected ? '等待连接恢复' : '开始同步')) }}</button><button v-else-if="stopping" type="button" class="btn-primary !bg-red-600">{{ $t('正在停止') }}<span class="dot-anim"></span></button><button v-else type="button" :disabled="!connected" @click="$emit('stop')" class="btn-secondary task-stop">{{ $t('停止同步') }}</button>
 </div></div>  </div>`
 };
 

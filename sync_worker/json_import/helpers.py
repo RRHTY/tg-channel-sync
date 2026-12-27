@@ -6,12 +6,14 @@ import re
 import time
 
 from aiogram.types import FSInputFile
+from pyrogram.errors import FloodWait, FloodPremiumWait, SlowmodeWait
 
 import bot_engine
 import database as db
 from services.sync_services import execute_with_network_retry, safe_execute
 
 from ..runtime import sync_state
+from ..runtime.flood_wait import wait_countdown
 from ..senders import resolve_upload_target, should_fallback_to_user
 
 
@@ -102,7 +104,7 @@ def _json_should_fallback_to_user(sender: str, clone_fallback_to_user: bool) -> 
 
 
 async def _sleep_retry_delay(seconds: int) -> None:
-    await asyncio.sleep(seconds)
+    await wait_countdown(seconds, "重试导入", sync_state)
 
 
 async def _execute_with_retry(
@@ -112,6 +114,7 @@ async def _execute_with_retry(
     max_attempts: int = 3,
     retry_unknown_errors: bool = True,
     stop_client=None,
+    defer_flood=False,
 ):
     attempt = 0
     while True:
@@ -141,8 +144,11 @@ async def _execute_with_retry(
                 await asyncio.gather(task, return_exceptions=True)
             if sync_state["stop_requested"]:
                 raise
+            if defer_flood and isinstance(exc, (FloodWait, FloodPremiumWait, SlowmodeWait)):
+                raise
             retry_after = _parse_retry_after_seconds(exc)
             if retry_after is not None:
+                attempt -= 1
                 await db.add_msg_log("JSON_RETRY", f"{action_label} | 遇到频控，等待 {retry_after + 1} 秒后重试")
                 await _sleep_retry_delay(retry_after + 1)
                 continue

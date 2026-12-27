@@ -15,8 +15,24 @@ from sync_worker.runtime import sync_state
 from sync_worker.runtime.result import SyncResult
 from fastapi import APIRouter
 from web import runtime
+from .recovery import RetrySelection, router as review_router
 
 router = APIRouter()
+router.include_router(review_router)
+
+
+@router.post("/api/pause_sync")
+async def pause_sync():
+    if not sync_state["is_syncing"] or sync_state.get("starting") or sync_state["stop_requested"]:
+        return {"status": "error", "message": "当前没有运行中的任务"}
+    sync_state["pause_requested"] = True
+    return {"status": "success"}
+
+
+@router.post("/api/resume_sync")
+async def resume_sync():
+    sync_state["pause_requested"] = False
+    return {"status": "success"}
 
 
 @router.post("/api/stop_sync")
@@ -82,6 +98,7 @@ async def start_sync(
     clone_fallback_to_user: str = Form("1"),
     target_type: str = Form("channel"),
     source_type: Annotated[Literal["channel", "saved", "private"], Form()] = "channel",
+    retry_selection: Annotated[str, Form()] = "",
 ):
     if mode == "json":
         source_type = "channel"
@@ -89,6 +106,13 @@ async def start_sync(
         source_id = "me"
     json_media_group_window_seconds = getattr(json_media_group_window_seconds, "default", json_media_group_window_seconds)
     json_data = None
+    try:
+        retry = RetrySelection.model_validate_json(retry_selection) if retry_selection else None
+    except ValueError:
+        return {"status": "error", "message": "补发参数无效"}
+    if retry:
+        force_send = "0"
+        start_id = end_id = 0
     try:
         validate_sync_request(mode, sender, target_type, source_id, target_id, delay, start_id, end_id, json_media_group_window_seconds)
         if mode == "json":
@@ -141,6 +165,11 @@ async def start_sync(
             resolved_target = await resolve_chat_id(loaded_bot_engine.aiogram_bot, target_id)
             if isinstance(resolved_target, int) and resolved_target >= -1:
                 raise ValueError("请在接收类型中选择私聊或收藏夹")
+        if retry:
+            actual_owner = db.get_mapping_owner_id(-1) if is_saved_target else owner
+            if (retry.owner != actual_owner or retry.target != (-1 if is_saved_target else resolved_target)
+                    or (resolved_source is not None and retry.source != resolved_source)):
+                return {"status": "error", "message": "补发来源、接收方或账号不匹配，请检查历史同步参数"}
         if resolved_source is not None and resolved_source == resolved_target:
             return {"status": "error", "message": "来源和接收方不能相同"}
     except Exception as exc:
@@ -173,6 +202,7 @@ async def start_sync(
         clone_fallback_to_user == "1",
         target_type,
         account=account, owner=owner,
+        **({"retry": retry} if retry else {}),
         **({"json_data": json_data} if mode == "json" else {}),
     )
 

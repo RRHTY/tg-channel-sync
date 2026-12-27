@@ -37,6 +37,56 @@ class DeliveryReceiptTests(unittest.IsolatedAsyncioTestCase):
         self.session_patch.stop()
         self.temp_dir.cleanup()
 
+    async def test_review_is_scoped_atomic_and_preserves_success(self):
+        from storage import recovery
+        from web.routes.recovery import Resolution, resolve
+        await database.bind_saved_message_account(77)
+        for mid in [10,11]:
+            await database.prepare_message_delivery(-1001, -1, [mid])
+        await database.mark_message_delivery_unconfirmed(-1001, -1, [10], "unknown")
+        await database.bind_saved_message_account(88)
+        self.assertEqual(await recovery.review_items(), [])
+        await database.bind_saved_message_account(77)
+        rows = await recovery.review_items()
+        self.assertEqual(len(rows), 2)
+        scope = (-1001, -1, 77)
+        payload = Resolution(source=-1001, target=-1, owner=77, items=rows)
+        with patch.dict(state.sync_state, is_syncing=False, mode="API"):
+            payload.items[-1].stamp = "stale"
+            self.assertEqual((await resolve(payload))["status"], "error")
+            self.assertEqual(len(await recovery.review_items()), 2)
+            payload = Resolution(source=-1001, target=-1, owner=77, items=[rows[0]], target_msg_id=999)
+            self.assertEqual((await resolve(payload))["status"], "success")
+            self.assertEqual(await database.get_target_msg_id(-1001, rows[0]["id"], -1), 999)
+            payload = Resolution(source=-1001, target=-1, owner=77, items=[rows[1]])
+            self.assertEqual((await resolve(payload))["status"], "success")
+            mid = rows[1]["id"]
+            self.assertEqual(await recovery.retry_ids(scope, [mid]), {mid})
+            self.assertEqual((await recovery.review_items())[0]["status"], "failed")
+            await database.save_msg_mapping(-1001, mid, -1, 1000)
+            self.assertEqual(await recovery.review_items(), [])
+            with self.assertRaises(ValueError):
+                await recovery.retry_ids(scope, [mid])
+
+    async def test_batch_lookup_keeps_scope_and_observes_new_receipts(self):
+        from storage import delivery_batch
+        self.addCleanup(delivery_batch.reset_page)
+        await database.bind_saved_message_account(10)
+        with database.dialog_scope(10):
+            await database.save_msg_mapping(11, 1, 12, 901)
+            await database.prepare_message_delivery(11, 12, [2])
+            await delivery_batch.preload(11, 12, [1,2,3])
+            with patch.dict(state.sync_state):
+                self.assertTrue(await state.update_state_and_check_skip(11,12,1,""))
+                with self.assertRaises(state.SyncDeliveryPendingError):
+                    await state.update_state_and_check_skip(11,12,2,"")
+                self.assertFalse(await state.update_state_and_check_skip(11,12,3,""))
+                await database.prepare_message_delivery(11, 12, [3])
+                with self.assertRaises(state.SyncDeliveryPendingError):
+                    await state.update_state_and_check_skip(11,12,3,"")
+        with database.dialog_scope(20), patch.dict(state.sync_state):
+            self.assertFalse(await state.update_state_and_check_skip(11,12,1,""))
+
     async def test_send_intent_survives_connection_restart(self):
         await database.prepare_message_delivery(-1001, -1002, [10, 11])
         await database.close_db()

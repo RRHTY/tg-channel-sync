@@ -6,7 +6,7 @@ from fastapi import Request
 from fastapi.responses import Response
 from fastapi.responses import StreamingResponse
 import database as db
-from sync_worker.runtime import sync_state
+from sync_worker.runtime.control import run
 from fastapi import APIRouter
 from web import runtime
 from web.routes.auth import get_user_auth_status
@@ -29,7 +29,7 @@ async def sse_stream(request: Request):
             while not runtime.SHUTDOWN_EVENT.is_set():
                 if await request.is_disconnected():
                     break
-                payload = {"status": sync_state, "app_info": runtime.app_info_cache}
+                payload = {"status": run.snapshot(), "app_info": runtime.app_info_cache}
                 new_sys = await db.get_sys_logs_after(last_sys_id)
                 if new_sys:
                     last_sys_id = new_sys[-1][0]

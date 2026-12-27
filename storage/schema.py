@@ -148,6 +148,12 @@ async def _ensure_supporting_tables(conn: aiosqlite.Connection) -> None:
         "PRIMARY KEY(source_channel_id, source_msg_id, target_channel_id, owner_user_id))"
     )
     await conn.execute(
+        "CREATE TABLE IF NOT EXISTS history_failures ("
+        "source_channel_id INTEGER NOT NULL, target_channel_id INTEGER NOT NULL, owner_user_id INTEGER NOT NULL, "
+        "source_msg_id INTEGER NOT NULL, mode TEXT NOT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+        "PRIMARY KEY(source_channel_id,target_channel_id,owner_user_id,source_msg_id))"
+    )
+    await conn.execute(
         "CREATE TABLE IF NOT EXISTS system_logs ("
         "id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "level TEXT NOT NULL, "

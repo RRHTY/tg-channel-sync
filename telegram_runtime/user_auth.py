@@ -19,8 +19,8 @@ from telegram_runtime.config import (
 
 class Client(PyrogramClient):
     async def invoke(self, query, retries=Session.MAX_RETRIES, timeout=Session.WAIT_TIMEOUT, sleep_threshold=None):
-        # API 复制时短限速也交给投递层，避免 SDK 内部静默等待时中断留下发送记录。
-        if sync_state["is_syncing"] and sync_state["mode"] == "API" and isinstance(query, (
+        # 历史任务中短限速也交给投递层，避免 SDK 内部静默等待时中断留下发送记录。
+        if sync_state["is_syncing"] and sync_state["mode"] in {"API", "CLONE", "JSON"} and isinstance(query, (
             raw.functions.messages.SendMessage, raw.functions.messages.SendMedia,
             raw.functions.messages.SendMultiMedia, raw.functions.messages.ForwardMessages,
         )):

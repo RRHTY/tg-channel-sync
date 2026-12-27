@@ -63,25 +63,35 @@
       this.lastSyncParams = null;
       try { localStorage.removeItem('tgcs-last-sync-v1'); } catch (_) {}
     },
-    async startSync(form) {
+    async startSync(form, retry = null) {
       if (this.connectionState !== "connected") return this.showToast("连接尚未恢复，请等待状态更新后再启动");
       if (this.syncStarting || this.syncStatus.is_syncing) return;
       this.syncStarting = true;
       try {
         const submitted = { ...form };
+        if (retry) submitted.force_send = "0";
         const payload = api.buildFormData(submitted, {
           valueTransform(value, key) {
             return value || (key === "start_id" || key === "end_id" ? "0" : "");
           },
         });
+        if (retry) payload.set("retry_selection", JSON.stringify(retry));
         const res = api.ensureSuccess(await api.postForm("/api/start_sync", payload), "开始同步失败");
-        this.syncStatus = { ...this.syncStatus, is_syncing: true, starting: true };
+        this.syncStatus = { is_syncing: true, starting: true, current: 0, total: 0 };
         this.rememberSyncParams(submitted);
         if (res.message) this.showToast(res.message);
       } catch (error) {
         this.handleApiError(error, "开始同步失败");
       } finally {
         this.syncStarting = false;
+      }
+    },
+    async pauseSync(pause) {
+      try {
+        api.ensureSuccess(await api.postJson(pause ? "/api/pause_sync" : "/api/resume_sync", {}), "操作失败");
+        this.syncStatus.pause_requested = pause;
+      } catch (error) {
+        this.handleApiError(error, "操作失败");
       }
     },
     async stopSync() {

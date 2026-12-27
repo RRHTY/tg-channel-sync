@@ -9,7 +9,13 @@ class SyncResult:
     unmapped: int = 0
     failed_batches: int = 0
 
-    def record(self, result: str, count: int = 1) -> None:
+    def __post_init__(self):
+        # 不将长 ID 列表放进 SSE 和任务摘要。
+        self.failed_ids = set()
+
+    def record(self, result: str, count: int = 1, *, ids=()) -> None:
+        if result == "failed":
+            self.failed_ids.update(mid for mid in ids if mid > 0)
         field = {"sent_mapped": "sent", "skipped": "skipped", "sent_unmapped": "unmapped"}.get(result, "failed")
         setattr(self, field, getattr(self, field) + count)
 

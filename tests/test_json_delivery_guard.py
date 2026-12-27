@@ -8,7 +8,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-from pyrogram.errors import MediaEmpty, MediaInvalid
+from pyrogram.errors import FloodWait, MediaEmpty, MediaInvalid
 
 import database
 from sync_worker.json_import import process as importer
@@ -78,6 +78,36 @@ class JsonDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
              patch.object(importer.bot_engine, "pyro_user_app", app), \
              patch.object(importer, "_select_json_upload_target", AsyncMock(return_value={"sender": "user", "client": app, "label": "test"})):
             return await importer.process_json_sync("user", str(TARGET_ID), str(Path(self.temp_dir.name) / "export.json"), 0, False)
+
+    async def test_album_filter_and_resume_only_dispatch_unsent_members(self):
+        group = self.group()
+        for item in group:
+            item["media_group_id"] = 55
+        data = {"type":"public_channel", "id":1001, "messages":group}
+        settings = {"sync_photo":"0"}
+        async def run():
+            return await importer.process_json_sync("user", str(TARGET_ID),
+                str(Path(self.temp_dir.name) / "result.json"), 5, False, json_data=data)
+
+        with patch.object(database, "get_all_settings", AsyncMock(return_value=settings)), \
+             patch.object(importer, "_select_json_upload_target", AsyncMock(return_value={"sender":"user"})), \
+             patch.object(importer, "_send_json_single_via_user", AsyncMock(return_value=SimpleNamespace(id=920))) as send, \
+             patch.object(importer, "_send_json_group_via_user", AsyncMock()) as album, \
+             patch.object(importer.asyncio, "sleep", AsyncMock()) as sleep:
+            self.assertEqual((await run()).skipped, 2)
+            sleep.assert_not_awaited()
+            settings["sync_photo"] = "1"
+            await database.save_msg_mapping(SOURCE_ID, 1, TARGET_ID, 901)
+            result = await run()
+            self.assertEqual((result.sent, result.skipped), (1, 1))
+            self.assertEqual(Path(send.await_args.args[2]).name, "2.jpg")
+            sleep.assert_awaited_once_with(5)
+            self.assertEqual((await run()).skipped, 2)
+            sleep.assert_awaited_once_with(5)
+            await database._execute("DELETE FROM message_mappings WHERE source_msg_id=1", commit=True)
+            self.assertEqual((await run()).sent, 1)
+            self.assertEqual(Path(send.await_args.args[2]).name, "1.jpg")
+            album.assert_not_awaited()
 
     async def test_single_missing_id_persists_and_blocks_second_run(self):
         app = SimpleNamespace(is_initialized=True, send_message=AsyncMock(return_value=SimpleNamespace()))
@@ -182,6 +212,19 @@ class JsonDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
         for msg_id in (1, 2):
             self.assertIsNone(await database.get_message_delivery(SOURCE_ID, msg_id, TARGET_ID))
             self.assertEqual(await database.get_target_msg_id(SOURCE_ID, msg_id, TARGET_ID), msg_id + 900)
+
+    async def test_album_wait_releases_intent_then_retries_only_this_album(self):
+        group = self.group()
+        app = SimpleNamespace(is_initialized=True, send_media_group=AsyncMock(side_effect=[
+            FloodWait(45), [SimpleNamespace(id=900), SimpleNamespace(id=901)]]))
+
+        async def verify_wait(seconds, first_id, _):
+            self.assertEqual((seconds, first_id), (45, 1))
+            for mid in (1, 2):
+                self.assertIsNone(await database.get_message_delivery(SOURCE_ID, mid, TARGET_ID))
+        with patch.object(state, "wait_for_flood", verify_wait):
+            self.assertEqual(await self.run_group(app, group), [900, 901])
+        self.assertEqual(app.send_media_group.await_count, 2)
 
     async def test_explicit_media_rejection_releases_intent_without_auto_retry(self):
         group = self.group()

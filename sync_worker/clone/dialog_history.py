@@ -3,6 +3,8 @@ from services.sync_services import execute_with_network_retry
 from sync_worker.core.media import get_msg_meta
 from sync_worker.rich_messages.history import is_unreadable_media
 from sync_worker.runtime import sync_state
+from sync_worker.runtime.control import run, checkpoint
+from storage import delivery_batch
 
 
 def dialog_message_allowed(message, peer, settings):
@@ -16,8 +18,15 @@ async def iter_dialog_history(app, peer, start, end, settings, outcome):
     # 负偏移从下界向新消息取一页，首尾页可能重叠。仅保留一页和未结束的相册。
     cursor = start
     album = []
-    sync_state["total"] = 0
+    sync_state["total"] = len(run.item_ids or ())
+    wanted = iter(sorted(run.item_ids or ()))
+    next_id = next(wanted, None)
     while cursor <= end and not sync_state["stop_requested"]:
+        await checkpoint()
+        if run.item_ids:
+            if next_id is None:
+                break
+            cursor = next_id
         async def page():
             items = {}
             async for msg in app.get_chat_history(peer, offset_id=cursor, offset=-100, limit=100, reverse=True):
@@ -34,7 +43,14 @@ async def iter_dialog_history(app, peer, start, end, settings, outcome):
         if not messages:
             break
         cursor = messages[-1].id + 1
-        sync_state["total"] += len(messages)
+        if run.item_ids:
+            messages = [m for m in messages if m.id in run.item_ids]
+            while next_id is not None and next_id < cursor:
+                next_id = next(wanted, None)
+        else:
+            sync_state["total"] += len(messages)
+        if run.scope and not sync_state["force_send"]:
+            await delivery_batch.preload(peer, run.scope[1], [m.id for m in album + messages])
         for msg in messages:
             if sync_state["stop_requested"]:
                 return

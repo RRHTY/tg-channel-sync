@@ -8,6 +8,7 @@ import database as db
 from services.sync_services import execute_with_network_retry, safe_execute
 
 from ..runtime import TEMP_DIR, sync_state
+from ..runtime.flood_wait import wait_countdown
 
 
 RETRY_AFTER_RE = re.compile(r"retry after\s+(?P<seconds>\d+)", re.IGNORECASE)
@@ -127,7 +128,7 @@ async def _execute_with_clone_retry_interruptibly(coro_factory, *, action_label:
                 "CLONE_RETRY",
                 f"{action_label} | 上传阶段遇到频控，等待 {wait_seconds} 秒后重试；若当前走 Bot 发送，可切换为辅助账号继续发送",
             )
-            await asyncio.sleep(wait_seconds)
+            await wait_countdown(wait_seconds, "重试上传", sync_state)
 
 
 def _clone_should_fallback_to_user(sender: str, clone_fallback_to_user: bool) -> bool:

@@ -5,9 +5,11 @@ import os
 import sqlite3
 from collections.abc import Awaitable, Callable
 
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from pyrogram.errors import BadRequest, FloodPremiumWait, FloodWait, Forbidden, SlowmodeWait
 
 import database as db
+from storage import delivery_batch
 from services.message_senders import SentResult, sender_identity
 from app_paths import temp_dir
 from .flood_wait import wait_for_flood
@@ -120,13 +122,10 @@ class DeliveryGuard:
                 self._result = await action()
                 break
             except (FloodWait, FloodPremiumWait, SlowmodeWait) as exc:
-                # JSON 长文本按分段自行重试，不能从头重发已送达的部分。
-                if client is None and sync_state["mode"] == "JSON":
-                    raise
                 # 明确未送达，先撤销占位；等待期间停止或退出也能从此处续传。
                 await self.release()
                 await wait_for_flood(max(1, int(exc.value)), self.msg_ids[0], sync_state)
-            except (BadRequest, Forbidden):
+            except (BadRequest, Forbidden, TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter):
                 if client is not None:
                     await self.release()
                 raise
@@ -190,6 +189,7 @@ def start_sync_session(
             "total": 0,
             "stop_requested": False,
             "result": None,
+            "discovering": False, "waiting": False,
             "force_send": force_send,
             "hash_perturb": hash_perturb,
             "clone_fallback_to_user": clone_fallback_to_user,
@@ -207,6 +207,15 @@ async def update_state_and_check_skip(source_id, target_id, msg_id, text, force_
     sync_state["current_link"] = f"t.me/c/{str(source_id)[4:]}/{msg_id}" if str(source_id).startswith("-100") else ""
     sync_state["current_text"] = text
     if not force_send:
+        owner = db.get_mapping_owner_id(target_id) if owner_user_id is None else owner_user_id
+        cached = delivery_batch.lookup(source_id, target_id, owner, msg_id)
+        if cached is not None:
+            if cached[0] not in ("mapped", "new"):
+                raise SyncDeliveryPendingError(source_id, target_id, [msg_id])
+            if cached[0] == "mapped":
+                sync_state["skipped"] += 1
+                return True
+            return False
         if await db.get_message_delivery(source_id, msg_id, target_id, owner_user_id=owner_user_id):
             raise SyncDeliveryPendingError(source_id, target_id, [msg_id])
         if await db.is_message_synced(source_id, msg_id, target_id):

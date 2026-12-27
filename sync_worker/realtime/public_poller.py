@@ -39,16 +39,26 @@ async def get_public_channel_last_message_id(user_app, source_ref: str) -> int:
 
 
 async def load_public_channel_new_messages(user_app, source_ref: str, last_message_id: int):
-    messages = []
-    # Pyrogram paginates this iterator. Stop at our checkpoint, not at the
-    # newest page: otherwise advancing the cursor would discard older backlog.
-    async for message in user_app.get_chat_history(public_channel_peer(source_ref), limit=0):
-        msg_id = int(getattr(message, "id", 0) or 0)
-        if msg_id <= last_message_id:
+    peer = public_channel_peer(source_ref)
+    # 常规轮询仍从最新一条开始，命中断点立刻返回，避免空闲时读满一页。
+    recent = []
+    async for message in user_app.get_chat_history(peer, limit=100):
+        if message.id <= last_message_id:
             break
-        messages.append(message)
-    messages.sort(key=lambda item: int(getattr(item, "id", 0) or 0))
-    return messages
+        recent.append(message)
+    if len(recent) < 100:
+        return list(reversed(recent))
+
+    # 仅积压超过一页时，从断点向前取最早的 100 条，避免把全部积压消息留在内存。
+    page = {}
+    async for message in user_app.get_chat_history(
+        peer, offset_id=last_message_id + 1, offset=-100, limit=100, reverse=True,
+    ):
+        if message.id in page:
+            break
+        if message.id > last_message_id:
+            page[message.id] = message
+    return [page[key] for key in sorted(page)]
 
 
 async def _process_public_target(
@@ -89,7 +99,7 @@ async def _process_public_target(
 
 async def process_public_channel_mapping_group(bot, user_app, group: dict):
     async with dialog_session(user_app, group.get("dialog_owner")):
-        await _poll_group(bot, user_app, group)
+        return await _poll_group(bot, user_app, group)
 
 
 async def _poll_group(bot, user_app, group):
@@ -105,6 +115,14 @@ async def _poll_group(bot, user_app, group):
     if not messages:
         return
 
+    # 每个来源轮流处理最多 20 组；页尾未读完的相册留给下一页。
+    more = len(messages) == 100
+    if more and getattr(messages[-1], "media_group_id", None):
+        tail = messages[-1].media_group_id
+        while messages and messages[-1].media_group_id == tail:
+            messages.pop()
+    if not messages:
+        return False
     owner = group.get("dialog_owner")
     ignored = set()
     if owner:
@@ -121,7 +139,9 @@ async def _poll_group(bot, user_app, group):
     sync_state["mode"] = "DIALOG" if owner else "PUBLIC"
     paused_targets = set()
     try:
-        for message_group in group_messages(messages):
+        for index, message_group in enumerate(group_messages(messages)):
+            if index >= 20:
+                return True
             if sync_state.get("is_syncing") or not message_group:
                 return
             group_max_id = max(int(getattr(item, "id", 0) or 0) for item in message_group)
@@ -164,6 +184,7 @@ async def _poll_group(bot, user_app, group):
                     await db.update_public_user_poll_position(source_id, source_ref, group_max_id, target_id=target_id)
                 finally:
                     await finish_saved_messages_operation(saved_operation)
+        return more and not paused_targets
     finally:
         sync_state["mode"] = previous_mode
 
@@ -176,12 +197,14 @@ async def poll_public_user_channel_mappings(bot_factory, user_factory):
             if not getattr(user_app, "is_initialized", False):
                 await asyncio.sleep(interval)
                 continue
+            backlog = False
             for group in await db.get_public_user_mapping_groups():
                 try:
-                    await process_public_channel_mapping_group(bot_factory(), user_app, group)
+                    if await process_public_channel_mapping_group(bot_factory(), user_app, group):
+                        backlog = True
                 except Exception as exc:
                     await db.add_sys_log("WARNING", f"会话轮询失败 {group.get('source_ref', '')}: {exc}")
-            await asyncio.sleep(interval)
+            await asyncio.sleep(0 if backlog else interval)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

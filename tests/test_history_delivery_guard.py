@@ -118,6 +118,29 @@ class HistoryDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
         for mid in (1, 2):
             self.assertIsNone(await database.get_message_delivery(10, mid, 20))
 
+    async def test_retry_fetches_only_confirmed_failures_and_skips_prior_success(self):
+        from storage import recovery
+        from web.routes.recovery import RetrySelection
+
+        app = SimpleNamespace(copy_message=AsyncMock(side_effect=[BadRequest("MEDIA_INVALID"), SimpleNamespace(id=902), SimpleNamespace(id=903)]))
+        async def fetch(app, source_id, msg_ids):
+            return [SimpleNamespace(id=i, text=None, caption=None, photo=SimpleNamespace(file_id="f"),
+                                    empty=False, media_group_id=None) for i in msg_ids]
+        with patch.object(history.bot_engine, "pyro_user_app", app), \
+             patch.object(history, "resolve_chat_id", AsyncMock(side_effect=lambda bot,ref: int(ref))), \
+             patch.object(history, "_safe_get_messages", AsyncMock(side_effect=fetch)) as reads:
+            args = ("api","user","-1001","-1002",.5,1,2,"")
+            await history.process_master_sync(*args)
+            self.assertEqual(history.sync_state["result"]["failed"], 1)
+            self.assertEqual([r["id"] for r in await recovery.review_items()], [1])
+            selection = RetrySelection(source=-1001,target=-1002,owner=0,ids=[1])
+            await history.process_master_sync(*args, retry=selection)
+            self.assertEqual(reads.await_args.kwargs["msg_ids"], [1])
+            self.assertEqual(await database.get_target_msg_id(-1001, 2, -1002), 902)
+            self.assertEqual(await database.get_target_msg_id(-1001, 1, -1002), 903)
+            self.assertEqual(await recovery.review_items(), [])
+            self.assertEqual(app.copy_message.await_count, 3)
+
     async def test_single_topics_keeps_receipt_and_second_run_does_not_send(self):
         app = SimpleNamespace(copy_message=AsyncMock(side_effect=TypeError("Messages.__init__ missing topics")))
         msg = self.messages()[0]

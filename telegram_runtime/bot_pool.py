@@ -219,7 +219,9 @@ async def acquire_upload_bot(file_size: int, wait_if_unavailable: bool = True):
         wait_seconds = max(1, int((earliest_ready_at or (now + 5)) - now))
         detail = f"：{'、'.join(blocked_labels)}" if blocked_labels else ""
         await db.add_msg_log("BOT_WAIT", f"Bot 上传池暂时不可用{detail}，等待 {wait_seconds} 秒后继续；如需立即继续，可切换为辅助账号发送")
-        await asyncio.sleep(wait_seconds)
+        from sync_worker.runtime import sync_state
+        from sync_worker.runtime.flood_wait import wait_countdown
+        await wait_countdown(wait_seconds, "重试 Bot 上传", sync_state)
 
 
 async def note_upload_success(bot_client, file_size: int):

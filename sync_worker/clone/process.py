@@ -6,6 +6,9 @@ from aiogram.types import FSInputFile
 from aiogram.types import InputMediaVideo as AioVideo
 from aiogram.types import ReplyParameters
 from pyrogram.enums import ParseMode
+from storage import delivery_batch
+from sync_worker.runtime.control import run, checkpoint
+from sync_worker.runtime.flood_wait import wait_countdown
 from pyrogram.errors import BadRequest, Forbidden
 from pyrogram.methods.messages.copy_media_group import CopyMediaGroup
 
@@ -528,7 +531,9 @@ async def sync_single_message(
                 sent_id = _sent_message_id(sent, sender)
             else:
                 file_path = None
-                for _ in range(3):
+                attempts = 0
+                while attempts < 3:
+                    attempts += 1
                     if sync_state["stop_requested"]:
                         break
                     try:
@@ -549,6 +554,7 @@ async def sync_single_message(
                             raise
                         retry_after = _parse_retry_after_seconds(exc)
                         if retry_after is not None:
+                            attempts -= 1
                             wait_seconds = retry_after + 1
                             actor_label = _download_actor_label(app)
                             sync_state["current_text"] = f"等待重试\n{actor_label} 下载源媒体触发限流，需等待 {wait_seconds} 秒"
@@ -556,7 +562,7 @@ async def sync_single_message(
                                 "CLONE_DOWNLOAD_WAIT",
                                 f"消息ID:{msg.id} | {actor_label} 下载源媒体时触发 Telegram 限流，需等待 {wait_seconds} 秒后重试",
                             )
-                            await asyncio.sleep(wait_seconds)
+                            await wait_countdown(wait_seconds, "重试下载", sync_state)
                             continue
                         await asyncio.sleep(2)
                 if not file_path or sync_state["stop_requested"]:
@@ -797,7 +803,7 @@ async def sync_media_group(
             )
     # 发送结果在间隔等待前已经确定，不能因等待期间点击停止而漏计失败。
     if outcome is not None and result != SYNC_RESULT_STOPPED:
-        outcome.record(result, len(pending))
+        outcome.record(result, len(pending), ids=(m.id for m in pending))
     return result
 
 
@@ -893,7 +899,9 @@ async def _send_media_group(
     else:
         downloaded_files = []
         dl_success = False
-        for attempt in range(1, 4):
+        attempt = 0
+        while attempt < 3:
+            attempt += 1
             if sync_state["stop_requested"]:
                 break
             try:
@@ -940,6 +948,7 @@ async def _send_media_group(
                     if any("STOP_REQUESTED" in str(result) for result in results):
                         sync_state["stop_requested"] = True
                     elif retry_waits:
+                        attempt -= 1
                         wait_seconds = max(retry_waits) + 1
                         actor_label = _download_actor_label(app)
                         sync_state["current_text"] = f"等待重试\n{actor_label} 下载源媒体组触发限流，需等待 {wait_seconds} 秒"
@@ -947,7 +956,7 @@ async def _send_media_group(
                             "CLONE_GROUP_DOWNLOAD_WAIT",
                             f"组首ID:{group[0].id} | {actor_label} 下载源媒体组时触发 Telegram 限流，需等待 {wait_seconds} 秒后重试",
                         )
-                        await asyncio.sleep(wait_seconds)
+                        await wait_countdown(wait_seconds, "重试下载", sync_state)
                     else:
                         await db.add_msg_log(
                             "CLONE_GROUP_DOWNLOAD_RETRY",
@@ -1210,13 +1219,16 @@ async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, s
             yield group
         return
     pending_album = []
-    for chunk_start in range(start_id, end_id + 1, 100):
+    selected_ids = sorted(run.item_ids) if run.item_ids else range(start_id, end_id + 1)
+    for pos in range(0, len(selected_ids), 100):
         if sync_state["stop_requested"]:
             return
-        chunk_end = min(chunk_start + 99, end_id)
+        await checkpoint()
+        ids = list(selected_ids[pos:pos + 100])
+        chunk_start, chunk_end = ids[0], ids[-1]
         try:
             messages = await _safe_get_messages(
-                app=app, source_id=source_id, msg_ids=list(range(chunk_start, chunk_end + 1)),
+                app=app, source_id=source_id, msg_ids=ids,
             )
         except SyncNetworkRetryExhaustedError:
             raise
@@ -1225,7 +1237,7 @@ async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, s
                 return
             outcome.failed_batches += 1
             # 中间一批读取失败时，不能把尚未读完整的相册当成完整发送。
-            outcome.record(SYNC_RESULT_FAILED, len(pending_album))
+            outcome.record(SYNC_RESULT_FAILED, len(pending_album), ids=(m.id for m in pending_album))
             pending_album = []
             await log_sync_error(f"读取消息失败 {chunk_start}-{chunk_end}", exc)
             continue
@@ -1235,7 +1247,7 @@ async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, s
         selected = []
         for msg in sorted((item for item in messages if item is not None and not item.empty),
                           key=lambda item: item.id):
-            if not chunk_start <= msg.id <= chunk_end:
+            if not chunk_start <= msg.id <= chunk_end or (run.item_ids and msg.id not in run.item_ids):
                 continue
             # 基础群也共享账号级消息编号，避免读到同一账号的其他会话。
             if getattr(msg, "chat", None) and msg.chat.id != source_id:
@@ -1251,6 +1263,8 @@ async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, s
         if chunk_end < end_id and groups and groups[-1][0].media_group_id:
             # 批末相册留到下一批确认结束，避免同一相册被拆成两次发送。
             pending_album = groups.pop()
+        if run.scope and not sync_state["force_send"]:
+            await delivery_batch.preload(source_id, run.scope[1], [m.id for g in groups for m in g])
         for group in groups:
             if sync_state["stop_requested"]:
                 return
@@ -1274,8 +1288,10 @@ async def process_master_sync(
     target_type: str = "channel",
     *,
     json_data: dict | None = None,
+    retry=None,
 ):
     outcome = SyncResult()
+    run.begin(outcome, retry)
     error = ""
     stopped = False
     try:
@@ -1292,6 +1308,10 @@ async def process_master_sync(
         if not (sync_state["stop_requested"] and str(exc) == "STOP_REQUESTED"):
             error = str(exc) or type(exc).__name__
     finally:
+        try:
+            await run.finish()
+        except Exception as exc:
+            error = f"{error} 补发记录保存失败: {exc}".strip()
         result = outcome.snapshot(error=error, stopped=stopped or bool(sync_state.get("stop_requested")))
         sync_state["result"] = result
         try:
@@ -1357,19 +1377,24 @@ async def _run_master_sync(
     try:
         if mode in ["api", "clone"]:
             app, bot = bot_engine.pyro_user_app, bot_engine.aiogram_bot
+            requested = await run.bind(source_id, target_id)
+            if requested:
+                start_id, end_id = min(requested), max(requested)
             if not start_id:
                 start_id = 1
             if not end_id:
                 end_id = await _fetch_last_message_id(app, source_id)
             if not end_id:
                 end_id = 1
-            sync_state["total"] = end_id - start_id + 1
+            sync_state["total"] = len(requested) if requested else end_id - start_id + 1
+            sync_state["discovering"] = source_id > 0 and not requested
 
             async for group in _iter_history_message_groups(
                 app, source_id, start_id, end_id, mode, settings, outcome,
             ):
                 if sync_state["stop_requested"]:
                     break
+                await checkpoint()
                 if len(group) == 1:
                     result = await sync_single_message(
                         mode,
@@ -1387,7 +1412,7 @@ async def _run_master_sync(
                         chat_id=chat_id,
                     )
                     if result != SYNC_RESULT_STOPPED:
-                        outcome.record(result)
+                        outcome.record(result, ids=[group[0].id])
                 else:
                     result = await sync_media_group(
                         mode,

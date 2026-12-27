@@ -10,6 +10,8 @@ from sync_worker.json_import import process as importer
 class SyncOutcomeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         # 这些用例只验证结果汇总，不访问实际业务数据库。
+        self.enterContext(patch("storage.recovery.save_failures", AsyncMock()))
+        self.enterContext(patch("storage.delivery_batch.preload", AsyncMock()))
         for name, value in (("get_message_delivery", None), ("prepare_message_delivery", None),
                             ("mark_message_delivery_unconfirmed", None), ("release_message_delivery", None)):
             patcher = patch.object(history.db, name, AsyncMock(return_value=value))
@@ -30,6 +32,35 @@ class SyncOutcomeTests(unittest.IsolatedAsyncioTestCase):
             await history.process_master_sync("api", "user", "source", "target", .5, 1, 2, "")
             self.assertFalse(history.sync_state["is_syncing"])
             return history.sync_state.get("result", {})
+
+    async def test_pause_resume_and_stop_at_message_boundary(self):
+        import asyncio
+        from sync_worker.runtime.control import checkpoint, run
+        from sync_worker.runtime.result import SyncResult
+        from web.routes.sync import pause_sync, resume_sync, stop_sync
+
+        with patch.dict(history.sync_state, is_syncing=True, starting=False, stop_requested=False, total=10):
+            result = SyncResult(sent=3, skipped=1, failed=1)
+            run.begin(result, None)
+            try:
+                for stop in (False, True):
+                    await pause_sync()
+                    task = asyncio.create_task(checkpoint())
+                    await asyncio.sleep(0)
+                    snapshot = run.snapshot()
+                    self.assertTrue(snapshot["paused"])
+                    self.assertEqual(snapshot["completed"], 5)
+                    self.assertIsNone(snapshot["eta"])
+                    if stop:
+                        await stop_sync()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await asyncio.wait_for(task, 1)
+                    else:
+                        await resume_sync()
+                        await asyncio.wait_for(task, 1)
+                    self.assertFalse(history.sync_state["paused"])
+            finally:
+                await run.finish()
 
     async def test_one_failed_message_is_partial_failure(self):
         result = await self.run_history(["sent_mapped", "failed"])

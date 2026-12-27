@@ -17,7 +17,11 @@ async def _append_log(table: str, fields: tuple[str, str], values: tuple[str, st
     retention_limit = get_log_retention_limit(table)
 
     async def action(conn: aiosqlite.Connection):
-        await conn.execute(f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", values)
+        cursor = await conn.execute(f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", values)
+        # 每 64 条清理一次尾部，导出和首页仍严格按设置读取。
+        if cursor.lastrowid % 64 and getattr(conn, table + "_limit", None) == retention_limit:
+            return
+        setattr(conn, table + "_limit", retention_limit)
         await conn.execute(
             f"DELETE FROM {table} WHERE id < (SELECT id FROM {table} ORDER BY id DESC LIMIT 1 OFFSET ? - 1)",
             (retention_limit,),
@@ -110,17 +114,11 @@ async def get_recent_msg_logs(limit: int = LOG_RETENTION_LIMIT) -> list:
 
 
 async def get_all_sys_logs() -> list:
-    return await _fetchall(
-        "SELECT id, datetime(created_at, 'localtime'), level, message "
-        "FROM system_logs ORDER BY id ASC"
-    )
+    return list(reversed(await get_recent_sys_logs(get_log_retention_limit("system_logs"))))
 
 
 async def get_all_msg_logs() -> list:
-    return await _fetchall(
-        "SELECT id, datetime(created_at, 'localtime'), action, detail "
-        "FROM message_logs ORDER BY id ASC"
-    )
+    return list(reversed(await get_recent_msg_logs(get_log_retention_limit("message_logs"))))
 
 
 async def clear_sys_logs():
