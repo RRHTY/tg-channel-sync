@@ -111,7 +111,7 @@ def _cleanup_group_files(downloaded_files, thumbnail_paths):
 
 
 async def _report_pending_delivery(mode, source_id, target_id, msg_ids, reason):
-    sync_state["current_text"] = f"消息 {msg_ids} 的发送结果待核对"
+    sync_state["current_text"] = f"消息 {msg_ids} 回执异常"
     await db.add_msg_log(
         f"{mode.upper()}_SEND_UNCONFIRMED",
         f"源:[{source_id}] 消息ID:{msg_ids} | 目标:[{target_id}] | {reason}，请先核对目标；强制重发可覆盖此记录",
@@ -412,7 +412,7 @@ async def sync_single_message(
         if not _state_checked and await update_state_and_check_skip(source_id, target_id, msg.id, new_html[:50] or "[媒体]", force_send=force_send):
             return SYNC_RESULT_SKIPPED
     except SyncDeliveryPendingError as exc:
-        return await _report_pending_delivery(mode, source_id, target_id, exc.msg_ids, "上次发送结果待确认，已阻止自动重发")
+        return await _report_pending_delivery(mode, source_id, target_id, exc.msg_ids, "上次发送回执异常，已阻止自动重发")
     delivery = DeliveryGuard(source_id, target_id, [msg.id], force_send)
     app, bot = delivery.wrap_client(app), delivery.wrap_client(bot)
 
@@ -778,7 +778,7 @@ async def sync_media_group(
     if unconfirmed:
         if outcome is not None:
             outcome.record(SYNC_RESULT_SENT_UNMAPPED, len(pending) + len(unconfirmed))
-        return await _report_pending_delivery(mode, source_id, target_id, unconfirmed, "上次发送结果待确认，已阻止整组自动重发")
+        return await _report_pending_delivery(mode, source_id, target_id, unconfirmed, "上次发送回执异常，已阻止整组自动重发")
     if not pending:
         return SYNC_RESULT_SKIPPED
     if await _media_group_should_drop(group, mode):
@@ -1060,7 +1060,7 @@ async def _send_media_group(
                 await db.add_msg_log(
                     "CLONE_GROUP_SEND",
                     f"原始:[{source_id}] 组首ID:{group[0].id} | 目标:[{target_id}] 共 {len(group)} 项 | "
-                    + ("同步成功" if result == SYNC_RESULT_SENT_MAPPED else "发送结果待核对"),
+                    + ("同步成功" if result == SYNC_RESULT_SENT_MAPPED else "回执异常"),
                 )
                 break
             except Exception as exc:
@@ -1157,7 +1157,7 @@ async def _send_media_group(
                 await db.add_msg_log(
                     "CLONE_GROUP_SEND",
                     f"原始:[{source_id}] 组首ID:{first_id} | 目标:[{target_id}] 共 {len(group)} 项 | "
-                    + ("已改用辅助账号发送成功" if result == SYNC_RESULT_SENT_MAPPED else "发送结果待核对"),
+                    + ("已改用辅助账号发送成功" if result == SYNC_RESULT_SENT_MAPPED else "回执异常"),
                 )
                 sent_group_success = True
             except Exception as exc:
@@ -1324,7 +1324,7 @@ async def process_master_sync(
         try:
             summary = (
                 f"{result['label']}：{mode.upper()} | 成功 {outcome.sent} | 跳过 {outcome.skipped} | "
-                f"失败 {outcome.failed} | 待核对 {outcome.unmapped} | 读取失败批次 {outcome.failed_batches}"
+                f"失败 {outcome.failed} | 回执异常 {outcome.unmapped} | 读取失败批次 {outcome.failed_batches}"
             )
             if error:
                 summary += f" | {error}"

@@ -88,7 +88,7 @@ async def copy_unreadable_history_message(mode, app, source_id, target_id, messa
             raise SyncNetworkRetryExhaustedError(str(exc)) from exc
         except UnconfirmedRichCopyError as exc:
             await delivery.mark_unconfirmed(str(exc))
-            await db.add_msg_log("API_SEND_UNCONFIRMED", f"消息ID:{message.id} | 新版消息复制结果待确认，请核对目标")
+            await db.add_msg_log("API_SEND_UNCONFIRMED", f"消息ID:{message.id} | 新版消息复制回执异常，未自动重发")
             return "sent_unmapped"
         except Exception as exc:
             await release_rejected_delivery(delivery, exc)
@@ -101,7 +101,7 @@ async def copy_unreadable_history_message(mode, app, source_id, target_id, messa
             await asyncio.sleep(safe_delay)
         return "sent_mapped"
     except SyncDeliveryPendingError:
-        await db.add_msg_log("API_SEND_UNCONFIRMED", f"消息ID:{message.id} | 上次发送结果待确认，未重复发送")
+        await db.add_msg_log("API_SEND_UNCONFIRMED", f"消息ID:{message.id} | 上次发送回执异常，未重复发送")
         return "sent_unmapped"
     except (SyncMappingPersistenceError, SyncNetworkRetryExhaustedError):
         raise

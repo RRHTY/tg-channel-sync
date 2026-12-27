@@ -14,9 +14,9 @@
     </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
-    <script src="/static/locales/en.js?v=8"></script>
+    <script src="/static/locales/en.js?v=9"></script>
     <script src="/static/i18n.js?v=1"></script>
-    <link rel="stylesheet" href="/static/app.css?v=19">
+    <link rel="stylesheet" href="/static/app.css?v=20">
 </head>
 <body class="text-gray-800 font-sans">
 <div id="app" class="app-shell">
@@ -90,7 +90,7 @@
             <main class="workspace-body">
                 <div class="workspace-column">
                 <section id="workspace-history" class="workspace-pane" v-show="isSinglePage || workspaceSection === 'history'" :aria-label="$t('历史同步')">
-                    <sync-panel :presets="syncPresets" :save-preset="saveSyncPreset" @load-preset="loadSyncPreset" @delete-preset="deleteSyncPreset" :connected="connectionState === 'connected'" :has-last-params="!!lastSyncParams" @restore="restoreLastSyncParams" @forget="clearLastSyncParams" :user-auth="userAuth" @open-settings="openSettings" @open-logs="selectWorkspace('logs', true)" :status="syncStatus" :form="syncForm" :stopping="stopping" :starting="syncStarting" :submit="startSync" @stop="stopSync" @pause="pauseSync"></sync-panel>
+                    <sync-panel :presets="syncPresets" :save-preset="saveSyncPreset" @load-preset="loadSyncPreset" @delete-preset="deleteSyncPreset" :connected="connectionState === 'connected'" :has-last-params="!!lastSyncParams" @restore="restoreLastSyncParams" @forget="clearLastSyncParams" :user-auth="userAuth" @open-settings="openSettings" :status="syncStatus" :form="syncForm" :stopping="stopping" :starting="syncStarting" :submit="startSync" @stop="stopSync" @pause="pauseSync"></sync-panel>
                 </section>
                 <section id="workspace-filters" class="workspace-pane" v-show="isSinglePage || workspaceSection === 'filters'" :aria-label="$t('内容过滤')">
                     <global-filters :update-rule="updateFilter" :move-rule="moveFilter" :settings="settings" :rules="filterRules" :new-rule="newFilter" :saving="filterSaving" @save-settings="saveGlobalSettings" @add-rule="addFilter" @del-rule="deleteFilter"></global-filters>
@@ -129,10 +129,10 @@
 <script src="/static/app-methods.js?v=15"></script>
 <script src="/static/components/overview.js?v=5"></script>
 <script src="/static/components/mappings.js?v=4"></script>
-<script src="/static/components/recovery.js?v=2"></script>
-<script src="/static/components/history.js?v=5"></script>
+<script src="/static/components/recovery.js?v=3"></script>
+<script src="/static/components/history.js?v=6"></script>
 <script src="/static/components/logs.js?v=1"></script>
-<script src="/static/components/filters.js?v=3"></script>
+<script src="/static/components/filters.js?v=4"></script>
 <script src="/static/components/settings.js?v=3"></script>
 <script src="/static/app.js?v=17"></script>
 </body>

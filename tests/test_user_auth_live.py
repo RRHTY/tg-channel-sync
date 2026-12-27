@@ -27,6 +27,7 @@ class UserAuthLiveTests(unittest.IsolatedAsyncioTestCase):
             api_logs.db, 'get_sys_logs_after', AsyncMock(return_value=[])
         ), patch.object(api_logs.db, 'get_msg_logs_after', AsyncMock(return_value=[])), patch.object(
             api_logs.db, 'get_recent_sys_logs', AsyncMock(return_value=[])
+        ), patch.object(api_logs.recovery, 'review_count', AsyncMock(return_value=0)
         ), patch.object(api_logs.db, 'get_recent_msg_logs', AsyncMock(return_value=[])):
             response = await api_logs.sse_stream(SimpleNamespace(is_disconnected=AsyncMock(return_value=False)))
             stream = response.body_iterator

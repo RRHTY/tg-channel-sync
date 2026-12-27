@@ -1,6 +1,7 @@
 """投递确认与消息去重映射；待确认状态与映射写入保持原事务边界。"""
 from __future__ import annotations
 import aiosqlite
+from storage import state
 from storage.delivery_batch import invalidate
 from storage.connection import (
     _run_in_db,
@@ -21,7 +22,7 @@ class MessageDeliveryPendingError(RuntimeError):
         self.source_id = source_id
         self.target_id = target_id
         self.msg_ids = msg_ids
-        super().__init__(f"消息发送结果待确认: 源 {source_id}，目标 {target_id}，消息 {msg_ids}")
+        super().__init__(f"消息回执异常: 源 {source_id}，目标 {target_id}，消息 {msg_ids}")
 
 
 async def save_msg_mapping(
@@ -164,6 +165,7 @@ async def mark_message_delivery_unconfirmed(
         [(reason, source_channel_id, int(msg_id), target_channel_id, owner_id) for msg_id in msg_ids],
         commit=True,
     )
+    state.review_revision += 1
 
 
 async def release_message_delivery(

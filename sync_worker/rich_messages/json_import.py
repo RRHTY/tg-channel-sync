@@ -98,7 +98,7 @@ async def import_rich_message(msg, *, bot, source_id, target_id, chat_id, sender
             raise SyncNetworkRetryExhaustedError(str(exc)) from exc
         except UnconfirmedRichCopyError as exc:
             await delivery.mark_unconfirmed(str(exc))
-            await db.add_msg_log("JSON_SEND_UNMAPPED", f"消息ID:{msg_id} | 富消息发送结果待确认，请核对目标")
+            await db.add_msg_log("JSON_SEND_UNMAPPED", f"消息ID:{msg_id} | 富消息发送回执异常，未自动重发")
             return "sent_unmapped"
         except Exception as exc:
             await release_rejected_delivery(delivery, exc)
@@ -109,7 +109,7 @@ async def import_rich_message(msg, *, bot, source_id, target_id, chat_id, sender
         await db.add_msg_log("JSON_SEND", f"消息ID:{msg_id} | 目标:[{target_id}] 新ID:{sent.message_id} | 富消息发送成功")
         return "sent_mapped"
     except SyncDeliveryPendingError:
-        await db.add_msg_log("JSON_SEND_UNMAPPED", f"消息ID:{msg_id} | 富消息发送结果待确认，请核对目标频道")
+        await db.add_msg_log("JSON_SEND_UNMAPPED", f"消息ID:{msg_id} | 富消息发送回执异常，未自动重发")
         return "sent_unmapped"
     except (SyncMappingPersistenceError, SyncNetworkRetryExhaustedError):
         raise

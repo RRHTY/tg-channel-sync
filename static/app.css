@@ -200,7 +200,7 @@ fieldset.form-surface { min-width: 0; border: 0; padding: 0; margin: 0; }
     transition: color 160ms ease, background-color 160ms ease;
 }
 .compact-details summary::-webkit-details-marker { display: none; }
-.compact-details summary::after {
+.compact-details summary::after, .preset-toggle::after {
     content: "";
     width: 9px;
     height: 9px;
@@ -222,7 +222,7 @@ fieldset.form-surface { min-width: 0; border: 0; padding: 0; margin: 0; }
     background: color-mix(in srgb, var(--primary-soft) 72%, var(--surface));
     color: var(--primary-ink);
 }
-.compact-details[open] summary::after { margin: 4px 4px 0 0; transform: rotate(225deg); }
+.compact-details[open] summary::after, .preset-toggle[aria-expanded=true]::after { margin: 4px 4px 0 0; transform: rotate(225deg); }
 .details-summary-copy { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
 .details-summary-title { font: inherit; color: inherit; }
 .details-summary-hint { color: var(--muted); font-size: 11px; font-weight: 400; line-height: 1.45; }
@@ -1476,20 +1476,24 @@ textarea.input-box {
 :root .history-workspace .choice-card:has(input:checked) { border: 0; background: transparent; }
 :root .history-workspace .choice-card input { margin-top: 0; }
 :root .history-workspace .choice-description { font-weight: 400; }
+/* 规则试用和任务预设共用边框、标题高度及展开指示。 */
 :root .workspace-body .compact-details {
-    border: 0;
-    border-top: 1px solid var(--workspace-line);
-    border-bottom: 1px solid var(--workspace-line);
-    border-radius: 0;
-    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--workspace-line) 78%, #a5afbd);
+    border-radius: 10px;
+    background: var(--workspace-quiet);
     box-shadow: none;
 }
-:root .workspace-body .compact-details summary { min-height: 44px; padding: 10px 0; }
-:root .workspace-body .compact-details[open] summary,
-:root .workspace-body .compact-details summary:hover { border: 0; background: transparent; }
-:root .workspace-body .compact-details[open] > .form-stack,
-:root .workspace-body .compact-details[open] > .form-surface,
-:root .workspace-body .compact-details[open] > .field-hint { padding: 8px 0 12px; }
+:root .workspace-body .compact-details summary, .preset-toggle {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; min-height: 42px; padding: 9px 14px;
+    font-size: 14px; font-weight: 600; color: var(--ink);
+}
+:root .workspace-body .compact-details summary:hover, .preset-toggle:hover { color: var(--primary-ink); background: var(--primary-soft); }
+:root .workspace-body .compact-details[open] summary { background: transparent; border: 0; }
+:root .workspace-body .compact-details > .form-surface {
+    border-top: 1px solid var(--workspace-line);
+    padding: 12px 14px; margin: 0; background: white;
+}
 :root .workspace-body .identity-panel { background: var(--workspace-quiet); border: 0; padding: 12px 16px; }
 :root .sync-action-row {
     display: flex;
@@ -1659,9 +1663,19 @@ textarea.input-box {
 .history-tools, .task-route, .review-original {
     display: flex; align-items: center; gap: 8px 14px; min-width: 0;
 }
-.history-tools { flex-wrap: wrap; margin: -4px 0 8px; }
-.history-tools button:first-child { margin-right: auto; }
-:root .workspace-body .history-tools button { min-height: 32px; padding: 4px 0; }
+.history-presets { margin-bottom: 10px; }
+.history-tools { flex-wrap: wrap; gap: 0; }
+.history-tools:has(.history-shortcuts) .preset-toggle { justify-content: flex-start; }
+.history-presets.is-open .preset-toggle { color: var(--primary-ink); }
+.preset-toggle { flex: 1 0 auto; }
+.history-shortcuts { display: flex; gap: 12px; margin: 0 12px 0 auto; padding-left: 12px; border-left: 1px solid var(--workspace-line); }
+:root .workspace-body .history-shortcuts button { min-height: 28px; padding: 2px 0; }
+.review-trigger {
+    min-height: 34px; padding: 5px 12px; border-radius: 8px;
+    border: 1px solid #efcf9a; color: #874602; background: #fff8eb;
+    white-space: nowrap; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.review-trigger:hover { background: #ffefcf; }
 :root .workspace-body .history-workspace .text-action { text-decoration: none; }
 :root .workspace-body .history-workspace .text-action:hover { text-decoration: underline; }
 .review-dialog input { accent-color: var(--primary-dark); }
@@ -1697,7 +1711,10 @@ textarea.input-box {
     :root .workspace-body .history-workspace .sync-range { grid-template-columns: repeat(2,minmax(0,1fr)); }
     :root .history-workspace .history-options-inline { gap: 8px; grid-template-columns: minmax(0,44%) minmax(0,1fr); }
     :root .history-options-inline .choice-title { font-size: 13px; }
-    .history-tools { gap: 4px 10px; }
+    .history-shortcuts { gap: 8px; margin-right: 8px; padding-left: 8px; }
+    :root .workspace-body .history-shortcuts button { min-height: 36px; font-size: 12px; }
+    :root .workspace-body .compact-details summary, .preset-toggle { min-height: 44px; padding-inline: 10px; }
+    .review-trigger { min-height: 38px; }
     :root .history-workspace .sync-action-row { gap: 10px; }
 }
 /* 窄屏保留单行导航；英文选项为会话类型留出足够宽度。 */
@@ -1713,11 +1730,22 @@ textarea.input-box {
 }
 :root:lang(en) .history-workspace .chat-endpoint { grid-template-columns: minmax(124px,40%) minmax(0,1fr); }
 :root:lang(en) .history-workspace .chat-endpoint .input-box { padding-inline: 6px; font-size: 13px; }
-.preset-panel { margin-bottom: 12px; }
-.preset-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; }
+.preset-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
 .preset-row .field-group { flex: 1 1 180px; min-width: 0; }
+:root .preset-row button { width: auto; min-height: 40px; padding: 8px 12px; font-size: 13px; }
+.preview-actions { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+.preview-actions .help-action { flex: 1 1 180px; }
 .log-heading-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 :root .log-heading-title .log-level-select { width: auto; min-height: 32px; padding: 4px 8px; border-radius: 8px; font-size: 13px; }
 @media (max-width: 640px) {
     .preset-row > .field-group { flex-basis: 100%; }
+    .preset-row .btn-secondary { flex: 1; }
+    :root .workspace-body .compact-details > .form-surface { padding: 10px; }
+}
+@media (max-width: 479px) {
+    :root:lang(en) .history-shortcuts { border-left: 0; border-top: 1px solid var(--workspace-line); padding: 0 8px; width: 100%; margin: 0; justify-content: space-between; }
+}
+@media (max-width: 374px) {
+    .history-shortcuts { gap: 6px; margin-right: 6px; padding-left: 6px; }
+    .history-tools .preset-toggle { padding-inline: 7px; font-size: 13px; gap: 6px; }
 }

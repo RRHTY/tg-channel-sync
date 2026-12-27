@@ -12,4 +12,6 @@ _db_conn: aiosqlite.Connection | None = None
 _db_lock: asyncio.Lock | None = None
 _db_loop: asyncio.AbstractEventLoop | None = None
 _saved_message_account_id = 0
+# 仅在出现异常或人工处理时递增，供面板判断是否需要重新计数。
+review_revision = 0
 _compiled_filter_rules = None

@@ -361,7 +361,7 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
              patch("sync_worker.clone.process.db.add_log", AsyncMock()) as mock_add_log:
             await history.process_master_sync("json", "bot", "", "@target", 1, 0, 0, "fake.json", False, "", 3)
 
-        mock_add_log.assert_any_await("INFO", "同步完成：JSON | 成功 0 | 跳过 0 | 失败 0 | 待核对 0 | 读取失败批次 0")
+        mock_add_log.assert_any_await("INFO", "同步完成：JSON | 成功 0 | 跳过 0 | 失败 0 | 回执异常 0 | 读取失败批次 0")
 
     async def test_sync_single_message_clone_downloads_before_reupload(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -603,7 +603,7 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
 
         mock_add_log.assert_any_await(
             "ERROR",
-            "未全部成功：JSON | 成功 0 | 跳过 36 | 失败 0 | 待核对 2 | 读取失败批次 0 | JSON 文本发送 1 连续重试 2 次后仍无法连接",
+            "未全部成功：JSON | 成功 0 | 跳过 36 | 失败 0 | 回执异常 2 | 读取失败批次 0 | JSON 文本发送 1 连续重试 2 次后仍无法连接",
         )
 
     async def test_process_master_sync_logs_unmapped_summary_when_stopped(self):
@@ -620,7 +620,7 @@ class SyncServiceTests(unittest.IsolatedAsyncioTestCase):
 
         mock_add_log.assert_any_await(
             "INFO",
-            "已中断：JSON | 成功 0 | 跳过 0 | 失败 0 | 待核对 1 | 读取失败批次 0",
+            "已中断：JSON | 成功 0 | 跳过 0 | 失败 0 | 回执异常 1 | 读取失败批次 0",
         )
 
     def test_bot_media_group_can_attach_thumbnail(self):

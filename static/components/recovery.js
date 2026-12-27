@@ -73,7 +73,7 @@
       },
       async resolve(confirmSent) {
         if (this.locked) return;
-        if (!confirmSent && !window.confirm(this.$t('已确认所选消息未送达？解除后可补发，不会立即发送。'))) return;
+        if (!confirmSent && !window.confirm(this.$t('确定目标会话中没有这些消息？转入补发列表后不会立即发送。'))) return;
         const {source,target,owner} = this.items[0];
         this.busy = true;
         try {
@@ -101,22 +101,22 @@
     },
     template:`
     <dialog class="review-dialog" aria-labelledby="review-title" ref="modal" @cancel="busy && $event.preventDefault()">
-      <header><h3 id="review-title">{{ $t('补发与核对') }}</h3>
+      <header><h3 id="review-title">{{ $t('异常处理') }}</h3>
         <button type="button" class="text-action" :disabled="busy" @click="$refs.modal.close()">{{ $t('关闭') }}</button></header>
       <p role="alert" class="text-red-600" v-if="error">{{ $tm(error) }}</p>
       <p v-if="busy" role="status">{{ $t('处理中…') }}</p>
-      <p v-else-if="!rows.length && !error" class="review-empty">{{ $t('暂无失败或待核对的消息') }}</p>
+      <p v-else-if="!rows.length && !error" class="review-empty">{{ $t('暂无异常消息') }}</p>
       <template v-else-if="rows.length">
         <select :aria-label="$t('来源和接收方')" class="input-box" :title="items.length ? items[0].source+' → '+items[0].target : ''" v-model="scope" @change="change(failed.length ? 'failed' : 'pending')">
           <option v-for="[key,row] in routes" :key="key" :value="key">{{ routeLabel(row) }}</option>
         </select>
         <div class="review-tabs">
           <button type="button" v-for="kind in ['failed','pending']" :key="kind" :aria-pressed="tab===kind" @click="change(kind)">
-            {{ $t(kind==='failed' ? '可补发' : '待核对') }} · {{ kind==='failed' ? failed.length : pending.length }}
+            {{ $t(kind==='failed' ? '未发送' : '回执异常') }} · {{ kind==='failed' ? failed.length : pending.length }}
           </button>
           <label v-if="list.length"><input type="checkbox" :checked="all" @change="selected=all ? [] : list.map(row=>row.id)">{{ $t('全选') }}</label>
         </div>
-        <p v-if="tab==='pending'">{{ $t('请先核对目标会话。已送达的消息逐条填写目标 ID，未送达的可批量解除。') }}</p>
+        <p v-if="tab==='pending'">{{ $t('目标会话中已有消息，填入对应的消息 ID 标记为已发送。没有收到的消息可转入补发。') }}</p>
         <label v-else-if="original" class="review-original" :title="original.json_path">
           <input type="checkbox" v-model="useOriginal" @change="error=''">
           {{ $t('沿用原任务参数') }} <span>{{ original.mode.toUpperCase() }} · {{ $t('间隔 {n} 秒',{n:original.delay}) }}</span>
@@ -125,7 +125,7 @@
         <div class="review-list" :key="scope+tab+page">
           <label v-for="row in visible" :key="row.id">
             <input type="checkbox" v-model="selected" :value="row.id">
-            <b>#{{ row.id }}</b><span>{{ [row.mode, row.reason ? $tm(row.reason) : $t(row.status==='failed' ? '发送失败' : row.status==='sending' ? '未收到回执' : '待核对')].filter(Boolean).join(' · ') }}</span>
+            <b>#{{ row.id }}</b><span>{{ [row.mode, row.reason ? $tm(row.reason) : $t(row.status==='failed' ? '发送失败' : '未收到回执')].filter(Boolean).join(' · ') }}</span>
             <time>{{ new Date(row.stamp.replace(' ','T')+'Z').toLocaleString() }}</time>
           </label>
           <p v-if="!list.length" class="review-empty">{{ $t('暂无记录') }}</p>
@@ -140,8 +140,8 @@
           <button v-if="tab==='failed'" type="button" class="btn-primary" :disabled="locked" @click="retry">{{ $t('补发所选') }}</button>
           <template v-else>
             <input v-if="selected.length===1" v-model.trim="targetId" class="input-box" inputmode="numeric" :aria-label="$t('目标消息 ID')" :placeholder="$t('目标消息 ID')">
-            <button v-if="selected.length===1" type="button" class="btn-secondary" :disabled="locked || !/^[1-9][0-9]{0,9}$/.test(targetId)" @click="resolve(true)">{{ $t('确认已送达') }}</button>
-            <button type="button" class="btn-secondary" :disabled="locked" @click="resolve(false)">{{ $t('解除并转入补发') }}</button>
+            <button v-if="selected.length===1" type="button" class="btn-secondary" :disabled="locked || !/^[1-9][0-9]{0,9}$/.test(targetId)" @click="resolve(true)">{{ $t('标记已发送') }}</button>
+            <button type="button" class="btn-secondary" :disabled="locked" @click="resolve(false)">{{ $t('未发送，转入补发') }}</button>
           </template>
         </footer>
       </template>

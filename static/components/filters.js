@@ -71,8 +71,10 @@ const GlobalFilters = {
       <details class="compact-details mb-3"><summary>{{ $t('试一下这条规则') }}</summary><div class="form-surface">
         <textarea v-model="previewText" maxlength="4000" rows="3" :aria-label="$t('预览文本')" :placeholder="$t('粘贴一段示例文本…')" class="input-box"></textarea>
         <input v-model="previewFile" maxlength="255" :aria-label="$t('预览文件名')" :placeholder="$t('文件名（可选，例如 video.mp4）')" class="input-box">
-        <div class="help-action"><button type="button" @click="preview" :disabled="previewBusy || !newRule.pattern" class="btn-secondary">{{ $t(previewBusy ? '预览中…' : '查看结果') }}</button><help-hint label="查看结果" text="只测试上方这条规则，不会保存或发送消息。带格式的文字按 HTML 匹配。"></help-hint></div>
-        <div class="help-action"><button type="button" @click="previewChain" :disabled="previewBusy || saving" class="btn-secondary">{{ $t('测试全部已保存规则') }}</button><help-hint label="测试全部已保存规则" text="全部规则按列表顺序执行，忽略已停用规则和未保存的修改。"></help-hint></div>
+        <div class="preview-actions">
+          <div class="help-action"><button type="button" @click="preview" :disabled="previewBusy || !newRule.pattern" class="btn-secondary">{{ $t(previewBusy ? '预览中…' : '查看结果') }}</button><help-hint label="查看结果" text="只测试上方这条规则，不会保存或发送消息。带格式的文字按 HTML 匹配。"></help-hint></div>
+          <div class="help-action"><button type="button" @click="previewChain" :disabled="previewBusy || saving" class="btn-secondary">{{ $t('测试全部已保存规则') }}</button><help-hint label="测试全部已保存规则" text="全部规则按列表顺序执行，忽略已停用规则和未保存的修改。"></help-hint></div>
+        </div>
         <div v-if="previewResult" class="preview-result" role="status">
           <p v-if="previewResult.error" class="text-red-600">{{ $tm(previewResult.error) }}</p>
           <template v-else>

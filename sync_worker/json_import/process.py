@@ -527,7 +527,7 @@ async def send_json_media_group(
             elif await db.get_message_delivery(source_scope_id, mid, target_id):
                 uncertain.append(mid)
         if uncertain:
-            await db.add_msg_log("JSON_GROUP_SEND_UNMAPPED", f"媒体组消息ID:{uncertain} | 发送结果待确认，未重复发送")
+            await db.add_msg_log("JSON_GROUP_SEND_UNMAPPED", f"媒体组消息ID:{uncertain} | 回执异常，未重复发送")
             count_unmapped_group()
             sync_state["current"] += len(group)
             if outcome:
@@ -712,7 +712,7 @@ async def _deliver_album(group, members, target_id, json_dir, source_scope_id, f
                 or any(not isinstance(new_id, int) or isinstance(new_id, bool) or new_id <= 0 for new_id in sent_ids)
                 or len(set(sent_ids)) != len(sent_ids)):
             await delivery.mark_unconfirmed("媒体组回包数量或消息 ID 不完整，未记录映射")
-            await db.add_msg_log("JSON_GROUP_SEND_UNMAPPED", f"组首消息ID:{first_id} | 回包不完整，发送结果待确认，请核对目标频道")
+            await db.add_msg_log("JSON_GROUP_SEND_UNMAPPED", f"组首消息ID:{first_id} | 回执不完整，未自动重发")
             count_unmapped_group()
             return JSON_GROUP_SENT_UNMAPPED
         for original_msg, new_id in zip(group, sent_ids):
@@ -725,7 +725,7 @@ async def _deliver_album(group, members, target_id, json_dir, source_scope_id, f
         )
         return sent_ids
     except SyncDeliveryPendingError as exc:
-        await db.add_msg_log("JSON_GROUP_SEND_UNMAPPED", f"媒体组消息ID:{exc.msg_ids} | 发送结果待确认，请核对目标频道后决定是否强制重发")
+        await db.add_msg_log("JSON_GROUP_SEND_UNMAPPED", f"媒体组消息ID:{exc.msg_ids} | 回执异常，未自动重发")
         count_unmapped_group()
         return JSON_GROUP_SENT_UNMAPPED
     except (MediaInvalid, MediaEmpty) as exc:
@@ -940,7 +940,7 @@ async def process_json_sync(
                     continue
             except SyncDeliveryPendingError:
                 outcome.record("sent_unmapped")
-                await db.add_msg_log("JSON_SEND_UNMAPPED", f"消息ID:{msg_id} | 发送结果待确认，请核对目标频道后决定是否强制重发")
+                await db.add_msg_log("JSON_SEND_UNMAPPED", f"消息ID:{msg_id} | 回执异常，未自动重发")
                 continue
             text, rewrite_count = await rewrite_message_links(text, source_scope_id, link_context)
             if rewrite_count:
@@ -1254,7 +1254,7 @@ async def process_json_sync(
                 raise
             except SyncDeliveryPendingError:
                 outcome.record("sent_unmapped")
-                await db.add_msg_log("JSON_SEND_UNMAPPED", f"消息ID:{msg_id} | 发送结果待确认，请核对目标频道后决定是否强制重发")
+                await db.add_msg_log("JSON_SEND_UNMAPPED", f"消息ID:{msg_id} | 回执异常，未自动重发")
             except Exception as exc:
                 if sync_state["stop_requested"]:
                     break

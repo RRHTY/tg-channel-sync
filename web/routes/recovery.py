@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, PrivateAttr
 
 from storage import recovery
 from sync_worker.runtime import sync_state
+from sync_worker.runtime.control import run
 
 router = APIRouter()
 
@@ -48,6 +49,7 @@ async def resolve(payload: Resolution):
         return {"status": "error", "message": "请逐条确认目标消息 ID"}
     try:
         await recovery.resolve_items(payload.scope, payload.items, payload.target_msg_id)
+        run.notify()
     except ValueError as exc:
         return {"status": "error", "message": str(exc)}
     return {"status": "success"}

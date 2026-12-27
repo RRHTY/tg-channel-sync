@@ -2,6 +2,7 @@ from storage import connection as db_connection
 from storage import schema as db_schema
 from storage import state as db_state
 import asyncio
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -46,9 +47,13 @@ class DeliveryReceiptTests(unittest.IsolatedAsyncioTestCase):
         await database.mark_message_delivery_unconfirmed(-1001, -1, [10], "unknown")
         await database.bind_saved_message_account(88)
         self.assertEqual(await recovery.review_items(), [])
+        self.assertEqual(await recovery.review_count(), 0)
         await database.bind_saved_message_account(77)
+        # 同一消息的历史失败和异常回执只算一条。
+        await recovery.save_failures((-1001, -1, 77), [10], "API")
         rows = await recovery.review_items()
         self.assertEqual(len(rows), 2)
+        self.assertEqual(await recovery.review_count(), 2)
         scope = (-1001, -1, 77)
         payload = Resolution(source=-1001, target=-1, owner=77, items=rows)
         with patch.dict(state.sync_state, is_syncing=False, mode="API"):
@@ -63,10 +68,46 @@ class DeliveryReceiptTests(unittest.IsolatedAsyncioTestCase):
             mid = rows[1]["id"]
             self.assertEqual(await recovery.retry_ids(scope, [mid]), {mid})
             self.assertEqual((await recovery.review_items())[0]["status"], "failed")
+            self.assertEqual(await recovery.review_count(), 1)
             await database.save_msg_mapping(-1001, mid, -1, 1000)
             self.assertEqual(await recovery.review_items(), [])
+            self.assertEqual(await recovery.review_count(), 0)
             with self.assertRaises(ValueError):
                 await recovery.retry_ids(scope, [mid])
+
+    async def test_stream_counts_issues_only_when_idle_and_changed(self):
+        from storage import recovery
+        from web.routes import logs
+        with patch.dict(state.sync_state, is_syncing=False, mode="API", result=None), \
+             patch.object(logs.runtime, "SHUTDOWN_EVENT", asyncio.Event()), \
+             patch.object(logs, "get_user_auth_status", AsyncMock(return_value={})), \
+             patch.object(recovery, "review_count", wraps=recovery.review_count) as count:
+            response = await logs.sse_stream(SimpleNamespace(is_disconnected=AsyncMock(return_value=False)))
+            stream = response.body_iterator
+
+            async def next_count():
+                logs.run.notify()
+                event = json.loads((await anext(stream)).removeprefix("data: "))
+                return event["status"]["review_count"]
+
+            try:
+                self.assertEqual(await next_count(), 0)
+                state.sync_state["is_syncing"] = True
+                await database.prepare_message_delivery(-1001, -1002, [1])
+                self.assertEqual(await next_count(), 0)
+                await database.save_msg_mapping(-1001, 1, -1002, 101)
+                state.sync_state.update(is_syncing=False, result={"status": "completed"})
+                self.assertEqual(await next_count(), 0)
+                count.assert_awaited_once()
+                await recovery.save_failures((-1001, -1002, 0), [1, 2], "API")
+                self.assertEqual(await next_count(), 1)
+                self.assertEqual(await next_count(), 1)
+                self.assertEqual(count.await_count, 2)
+                await database.save_msg_mapping(-1001, 2, -1002, 102)
+                state.sync_state["result"] = {"status": "completed"}
+                self.assertEqual(await next_count(), 0)
+            finally:
+                await stream.aclose()
 
     async def test_batch_lookup_keeps_scope_and_observes_new_receipts(self):
         from storage import delivery_batch

@@ -55,10 +55,13 @@ const SyncPanel = {
   template:`<div class="card history-workspace" id="history-sync">
     <div class="panel-heading">
       <h2 class="panel-title">{{ $t('历史同步') }}</h2>
-      <div class="workspace-heading-actions">
-        <span v-if="status.is_syncing" class="field-badge" role="status">{{ $t(stateLabel) }}</span>
-        <button v-else type="button" class="text-action" :disabled="!connected || starting" @click="$refs.review.open()">{{ $t('补发与核对') }}</button>
-        <button type="button" class="text-action" @click="$emit('open-logs')">{{ $t('查看日志') }}</button>
+      <div class="workspace-heading-actions" aria-live="polite" aria-atomic="true">
+        <span v-if="status.is_syncing" class="field-badge">{{ $t(stateLabel) }}</span>
+        <button v-else-if="status.review_count > 0" type="button" class="review-trigger"
+          :disabled="!connected || starting" aria-haspopup="dialog"
+          @click="$refs.review.open(status.result?.failed ? 'failed' : 'pending', status.last_scope)">
+          {{ $t('异常处理') }} · {{ status.review_count }}
+        </button>
       </div>
     </div>
     <sync-review ref="review" :disabled="!connected || starting || status.is_syncing" :form="form" :submit="submit"></sync-review>
@@ -77,15 +80,15 @@ const SyncPanel = {
       </div>
     </div>
     <template v-else>
-    <div class="history-tools">
-      <button type="button" class="text-action" aria-controls="sync-presets" :aria-expanded="showPresets" @click="showPresets=!showPresets">{{ $t('任务预设') }} <span aria-hidden="true">{{ showPresets ? '−' : '+' }}</span></button>
-      <template v-if="hasLastParams">
-        <button type="button" :disabled="starting" :title="$t('记录只保存在这个浏览器中')" @click="$emit('restore')" class="text-action">{{ $t('沿用上次填写内容') }}</button>
-        <button type="button" :disabled="starting" @click="$emit('forget')" class="text-action">{{ $t('清除记录') }}</button>
-      </template>
-    </div>
-    <div id="sync-presets" v-show="showPresets" class="preset-panel">
-      <fieldset class="form-surface" :disabled="starting">
+    <div class="compact-details history-presets" :class="{'is-open':showPresets}">
+      <div class="history-tools">
+        <button type="button" class="preset-toggle" aria-controls="sync-presets" :aria-expanded="showPresets" @click="showPresets=!showPresets">{{ $t('任务预设') }}</button>
+        <div v-if="hasLastParams" class="history-shortcuts">
+          <button type="button" :disabled="starting" :title="$t('记录只保存在这个浏览器中')" @click="$emit('restore')" class="text-action">{{ $t('沿用上次填写内容') }}</button>
+          <button type="button" :disabled="starting" @click="$emit('forget')" class="text-action">{{ $t('清除记录') }}</button>
+        </div>
+      </div>
+      <fieldset id="sync-presets" v-show="showPresets" class="form-surface preset-panel" :disabled="starting">
         <div class="preset-row"><field-group label="预设名称" hint="保存常用任务参数；同名保存会更新预设。预设只保存在当前浏览器，填入后手动开始。"><input v-model.trim="presetName" maxlength="60" class="input-box"></field-group><button type="button" class="btn-secondary" :disabled="!presetName" @click="saveCurrent">{{ $t('保存当前参数') }}</button></div>
         <div class="preset-row"><field-group label="已保存预设"><select v-model="selectedPreset" @change="presetName = selectedPreset" class="input-box"><option value="">{{ $t('选择预设') }}</option><option v-for="preset in presets" :key="preset.name" :value="preset.name">{{ preset.name }}</option></select></field-group><button type="button" class="btn-secondary" :disabled="!selectedPreset || !(presets || []).some(p => p.name === selectedPreset)" @click="$emit('load-preset', selectedPreset)">{{ $t('填入预设') }}</button><button type="button" class="delete-action" :disabled="!selectedPreset || !(presets || []).some(p => p.name === selectedPreset)" @click="$emit('delete-preset', selectedPreset); selectedPreset = ''; presetName = ''">{{ $t('删除预设') }}</button></div>
       </fieldset>
@@ -119,10 +122,10 @@ const SyncPanel = {
         <template v-if="status.is_syncing">
           <div class="task-stats">
             <b>{{ $t(status.retrying ? '补发' : modeLabel) }} · {{ status.completed ?? status.current }}<template v-if="!status.discovering && status.total"> / {{ status.total }}</template></b>
-            <span>{{ $t('成功') }} {{ status.sent || 0 }}</span>
+            <span>{{ $t('已发送') }} {{ status.sent || 0 }}</span>
             <span>{{ $t('跳过') }} {{ status.skipped || 0 }}</span>
-            <span :class="{'text-red-600':status.failed}">{{ $t('失败') }} {{ status.failed || 0 }}</span>
-            <span v-if="status.unmapped">{{ $t('待核对') }} {{ status.unmapped }}</span>
+            <span :class="{'text-red-600':status.failed}">{{ $t('未发送') }} {{ status.failed || 0 }}</span>
+            <span v-if="status.unmapped">{{ $t('回执异常') }} {{ status.unmapped }}</span>
           </div>
           <div v-if="status.total && !status.discovering" class="sync-progress-track"><div class="sync-progress-value" :style="{width:Math.min(100,100*(status.completed ?? status.current)/status.total)+'%'}"></div></div>
           <div class="task-stats task-time">
@@ -132,7 +135,13 @@ const SyncPanel = {
             <span class="task-detail" :title="status.current_text">{{ status.paused ? $t('已暂停') : status.current_text }}</span>
           </div>
         </template>
-        <div v-else-if="status.result" role="status" class="text-sm"><p>{{ $t('{result} · 成功 {sent} · 跳过 {skipped} · 失败 {failed}', { result:$t(status.result.label), sent:status.result.sent, skipped:status.result.skipped, failed:status.result.failed }) }}</p><button v-if="status.result.failed || status.result.unmapped" type="button" class="text-action" :disabled="!connected || starting" @click="$refs.review.open(status.result.failed ? 'failed' : 'pending',status.last_scope)">{{ $t(status.result.failed ? '补发失败项' : '核对消息') }}</button><p v-if="status.result.unmapped" class="text-amber-700">{{ $t('{count} 条无法确认是否发送成功；再次运行可能重复发送。', { count:status.result.unmapped }) }}</p><p v-if="status.result.failed_batches" class="text-amber-700">{{ $t('{count} 批消息读取失败，详见日志。', { count:status.result.failed_batches }) }}</p><p v-if="status.result.error" class="break-all text-red-600">{{ $tm(status.result.error) }}</p></div></div>
+        <div v-else-if="status.result" role="status" class="text-sm">
+          <p>{{ $t('{result} · 已发送 {sent} · 跳过 {skipped} · 未发送 {failed}', { result:$t(status.result.label), sent:status.result.sent, skipped:status.result.skipped, failed:status.result.failed }) }}</p>
+          <p v-if="status.result.unmapped" class="text-amber-700">{{ $t('{count} 条消息回执异常，未自动重发。', { count:status.result.unmapped }) }}</p>
+          <p v-if="status.result.failed_batches" class="text-amber-700">{{ $t('{count} 批消息读取失败，详见日志。', { count:status.result.failed_batches }) }}</p>
+          <p v-if="status.result.error" class="break-all text-red-600">{{ $tm(status.result.error) }}</p>
+        </div>
+      </div>
       <div class="sync-submit" :class="{ 'task-controls':status.is_syncing && !stopping }">
     <button v-if="status.is_syncing && !stopping" type="button" class="btn-secondary" :disabled="!connected || status.starting || status.stop_requested || status.paused !== status.pause_requested" @click="$emit('pause', !status.pause_requested)">{{ $t(status.paused ? (status.pause_requested ? '继续' : '正在继续') : status.pause_requested ? '正在暂停' : '暂停') }}</button>
     <button v-if="!status.is_syncing" type="button" :disabled="starting || !connected" @click="begin" class="btn-primary">{{ $t(starting ? '启动中…' : (!connected ? '等待连接恢复' : '开始同步')) }}</button><button v-else-if="stopping" type="button" class="btn-primary !bg-red-600">{{ $t('正在停止') }}<span class="dot-anim"></span></button><button v-else type="button" :disabled="!connected" @click="$emit('stop')" class="btn-secondary task-stop">{{ $t('停止同步') }}</button>

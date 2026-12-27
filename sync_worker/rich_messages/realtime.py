@@ -76,7 +76,7 @@ async def sync_rich_post(message, mappings, bot, user):
             await delivery.mark_unconfirmed(str(exc))
             await db.add_msg_log("SEND_UNCONFIRMED", f"消息ID:{msg_id} | 目标频道:{target_id} | {exc}")
         except SyncDeliveryPendingError:
-            await db.add_msg_log("SEND_UNCONFIRMED", f"消息ID:{msg_id} | 目标频道:{target_id} | 上次发送结果待确认，未重复发送")
+            await db.add_msg_log("SEND_UNCONFIRMED", f"消息ID:{msg_id} | 目标频道:{target_id} | 上次发送回执异常，未重复发送")
         except Exception as exc:
             await release_rejected_delivery(delivery, exc)
             await db.add_msg_log("ERROR", f"消息ID:{msg_id} | 目标频道:{target_id} | 富消息发送失败: {exc}")
