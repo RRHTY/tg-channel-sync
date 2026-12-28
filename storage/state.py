@@ -14,4 +14,6 @@ _db_loop: asyncio.AbstractEventLoop | None = None
 _saved_message_account_id = 0
 # 仅在出现异常或人工处理时递增，供面板判断是否需要重新计数。
 review_revision = 0
+# 已有历史读取异常的 (来源, 目标, 账号)，从当前数据库加载。
+unread_scopes: set[tuple[int, int, int]] = set()
 _compiled_filter_rules = None

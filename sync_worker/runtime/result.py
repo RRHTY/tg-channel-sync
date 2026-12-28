@@ -13,6 +13,10 @@ class SyncResult:
         # 不将长 ID 列表放进 SSE 和任务摘要。
         self.failed_ids = set()
         self.reasons = {}
+        # 未读到的编号可能是空号，不计入实际发送失败条数。
+        self.unread_ids = set()
+        self.deferred_ids = set()
+        self.read_range = None
 
     def explain(self, ids, error):
         # 仅保存简短说明；完整错误仍由日志展示。

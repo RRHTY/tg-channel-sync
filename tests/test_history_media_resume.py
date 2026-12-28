@@ -1,12 +1,15 @@
-import telegram_runtime.state as tg_state
+import asyncio
+import tempfile
 import unittest
 from contextlib import ExitStack
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from pyrogram import raw
 
-from sync_worker.clone import process as history
+import telegram_runtime.state as tg_state
+from sync_worker.clone import helpers, process as history
 
 
 def message(message_id, album=None, media_type="photo"):
@@ -25,6 +28,13 @@ def message(message_id, album=None, media_type="photo"):
 
 
 class HistoryMediaResumeTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        folder = stack.enter_context(tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / "temp"))
+        self.temp_root = Path(folder)
+        stack.enter_context(patch("sync_worker.runtime.state.TEMP_DIR", folder))
+
     async def run_history(self, inventory, *, mode="api", start=1, end=200,
                           settings=None, stop_on_fetch=None, real_group=False):
         events = []
@@ -85,7 +95,6 @@ class HistoryMediaResumeTests(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch.object(history.db, "apply_message_filters", AsyncMock(side_effect=lambda text, *_: (False, text))))
             stack.enter_context(patch.object(history, "get_config", return_value={}))
             stack.enter_context(patch.object(history, "resolve_chat_id", AsyncMock(side_effect=[-100123, -100456])))
-            stack.enter_context(patch.object(history, "clear_temp_dir_files", AsyncMock()))
             stack.enter_context(patch.object(history, "_safe_get_messages", AsyncMock(side_effect=fetch)))
             stack.enter_context(patch.object(history, "sync_single_message", AsyncMock(side_effect=send_single)))
             record = stack.enter_context(patch.object(history, "record_success", AsyncMock()))
@@ -103,6 +112,36 @@ class HistoryMediaResumeTests(unittest.IsolatedAsyncioTestCase):
             total = history.sync_state["total"]
         return SimpleNamespace(events=events, fetches=fetches, app=app, result=result,
                                total=total, record=record, reply=reply)
+
+    async def test_clone_cleans_only_its_downloads_even_when_cancelled(self):
+        root = self.temp_root
+        for cancel in (False, True):
+            with self.subTest(cancel=cancel):
+                existing = {"rt_7_video.mp4", "notes.txt", "7_movie.mp4", "7_video_thumb.jpg"}
+                for name in existing:
+                    (root / name).touch()
+                downloads = []
+
+                async def groups(*args):
+                    item = message(7, "album", "video")
+                    item.video.file_name = "movie.mp4"
+                    downloads.extend([
+                        Path(helpers._build_temp_download_path(item, "video")),
+                        Path(helpers._build_temp_thumbnail_path(item, "video")),
+                    ])
+                    for path in downloads:
+                        if path.parent.parent == root:
+                            path.touch()
+                    if cancel:
+                        raise asyncio.CancelledError
+                    yield [item]
+
+                with patch.object(history, "_iter_history_message_groups", groups):
+                    observed = await self.run_history([], mode="clone")
+                self.assertEqual(observed.result["status"], "stopped" if cancel else "completed")
+                self.assertEqual({p.name for p in root.iterdir()}, existing)
+                self.assertEqual(len(downloads), 2)
+                self.assertTrue(all(p.parent.parent == root for p in downloads))
 
     async def test_album_crossing_one_hundred_ids_is_sent_once_in_source_order(self):
         inventory = [message(97)] + [message(i, "album") for i in range(98, 103)] + [message(103)]

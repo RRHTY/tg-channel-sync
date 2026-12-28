@@ -52,8 +52,16 @@ def _json_reply_keeps_group(group: list[dict], reply_to_message_id: int) -> bool
     return group_reply_targets == {reply_to_message_id}
 
 
+def _same_peer(prev: dict, msg: dict, id_field: str, name_field: str) -> bool:
+    left, right = prev.get(id_field), msg.get(id_field)
+    if left or right:
+        return left == right
+    return (prev.get(name_field) or "") == (msg.get(name_field) or "")
+
+
 def _json_should_append_to_heuristic_group(group: list[dict], msg: dict, window_seconds: int) -> bool:
-    if not group or not _json_can_group_media(msg):
+    # 当前推测组的首项已通过媒体检查，只需判断新消息是否属于同一类型。
+    if not group or msg.get("type") != "message":
         return False
     if _json_group_family(group[0]) != _json_group_family(msg):
         return False
@@ -61,6 +69,9 @@ def _json_should_append_to_heuristic_group(group: list[dict], msg: dict, window_
     prev_id = int(prev.get("id") or 0)
     curr_id = int(msg.get("id") or 0)
     if curr_id != prev_id + 1:
+        return False
+    # 发送者和转发来源分别匹配。旧导出全部缺失时仍可合组，缺失值不能串联不同发送者。
+    if not _same_peer(prev, msg, "from_id", "from") or not _same_peer(prev, msg, "forwarded_from_id", "forwarded_from"):
         return False
     # Telegram 导出的超长图片串有时会在同一时间窗口内把后续图片记成
     # “回复首图”的普通消息。这里让窗口优先，只要回复目标仍在当前窗口内，

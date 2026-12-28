@@ -138,7 +138,7 @@ const SyncPanel = {
         <div v-else-if="status.result" role="status" class="text-sm">
           <p>{{ $t('{result} · 已发送 {sent} · 跳过 {skipped} · 未发送 {failed}', { result:$t(status.result.label), sent:status.result.sent, skipped:status.result.skipped, failed:status.result.failed }) }}</p>
           <p v-if="status.result.unmapped" class="text-amber-700">{{ $t('{count} 条消息回执异常，未自动重发。', { count:status.result.unmapped }) }}</p>
-          <p v-if="status.result.failed_batches" class="text-amber-700">{{ $t('{count} 批消息读取失败，详见日志。', { count:status.result.failed_batches }) }}</p>
+          <p v-if="status.result.failed_batches" class="text-amber-700">{{ $t('{count} 批消息读取异常。可在异常处理中选择未读 ID 补发，空号会自动跳过。', { count:status.result.failed_batches }) }}</p>
           <p v-if="status.result.error" class="break-all text-red-600">{{ $tm(status.result.error) }}</p>
         </div>
       </div>

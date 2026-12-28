@@ -224,6 +224,41 @@ class JsonSyncTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual([[item["id"] for item in group] for group in grouped], [[1, 2, 3]])
 
+    def test_group_json_messages_respects_sender_boundaries(self):
+        senders = [
+            {"from_id": "user1", "from": "同名"},
+            {"from_id": "user2", "from": "同名"},
+            {"from_id": "user2", "from": "新名字"},
+            {},
+            {"from": "甲"},
+            {"from_id": "", "from": "甲"},
+            {"from": "乙"},
+        ]
+        messages = [
+            {"id": i, "type": "message", "date_unixtime": "100", "photo": f"{i}.jpg", **sender}
+            for i, sender in enumerate(senders, 1)
+        ]
+
+        grouped = json_sync.group_json_messages(messages, 3)
+
+        self.assertEqual([[item["id"] for item in group] for group in grouped], [[1], [2, 3], [4], [5, 6], [7]])
+
+    def test_group_json_messages_distinguishes_sender_and_forward_origin(self):
+        photo = {"type": "message", "date_unixtime": "100", "from_id": "user1", "photo": "a.jpg"}
+        messages = [
+            {**photo, "id": 1},
+            {**photo, "id": 2, "forwarded_from_id": "channel1"},
+            {**photo, "id": 3, "forwarded_from_id": "channel1"},
+            {**photo, "id": 4, "forwarded_from_id": "channel2"},
+            {**photo, "id": 5, "forwarded_from_id": "channel2", "from_id": "user2"},
+            {**photo, "id": 6, "media_group_id": "album"},
+            {**photo, "id": 7, "media_group_id": "album", "from_id": "user2"},
+        ]
+
+        grouped = json_sync.group_json_messages(messages, 3)
+
+        self.assertEqual([[item["id"] for item in group] for group in grouped], [[1], [2, 3], [4], [5], [6, 7]])
+
     def test_group_json_messages_splits_heuristic_media_group_above_10_items(self):
         messages = [
             {

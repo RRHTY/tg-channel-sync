@@ -75,6 +75,24 @@ class DeliveryReceiptTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await recovery.retry_ids(scope, [mid])
 
+    async def test_unread_cleanup_is_limited_to_completed_ids_and_preserves_send_failures(self):
+        from storage import recovery
+
+        scope = (-1001, -1002, 0)
+        other = (-1001, -1003, 0)
+        await recovery.save_failures(scope, [2], "API", {2: "MEDIA_INVALID"}, {"mode": "api"})
+        await recovery.save_failures(scope, [], "CLONE", unread={1, 2, 3, 4})
+        await recovery.save_failures(other, [], "CLONE", unread={1})
+        await recovery.save_failures(scope, [], "CLONE", unread={4}, checked={1, 2, 4})
+        rows = {(r["target"], r["id"]): r for r in await recovery.review_items()}
+        self.assertEqual(set(rows), {("-1002", 2), ("-1002", 3), ("-1002", 4), ("-1003", 1)})
+        self.assertEqual(rows["-1002", 2]["reason"], "MEDIA_INVALID")
+        self.assertEqual(rows["-1002", 2]["params"]["mode"], "api")
+        await recovery.save_failures(scope, [4], "API", {4: "FORBIDDEN"}, checked=range(1, 5))
+        self.assertFalse(recovery.has_unread(scope))
+        self.assertTrue(recovery.has_unread(other))
+        self.assertEqual(await recovery.review_count(), 3)
+
     async def test_stream_counts_issues_only_when_idle_and_changed(self):
         from storage import recovery
         from web.routes import logs

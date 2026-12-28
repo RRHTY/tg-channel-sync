@@ -172,6 +172,111 @@ class HistoryDeliveryGuardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await recovery.review_items(), [])
             self.assertEqual(app.copy_message.await_count, 3)
 
+    async def test_failed_page_retries_exact_ids_without_resending_or_leaving_empty_ids(self):
+        from storage import recovery
+        from web.routes.recovery import RetrySelection
+
+        await database.save_msg_mapping(-1001, 2, -1002, 902)
+        await database.prepare_message_delivery(-1001, -1002, [3])
+        await database.mark_message_delivery_unconfirmed(-1001, -1002, [3], "unknown")
+        items = self.messages()
+        for item in items:
+            item.empty, item.media_group_id = False, None
+        app = SimpleNamespace(get_messages=AsyncMock(side_effect=[RuntimeError("read failed"), [items[0]]]),
+                              copy_message=AsyncMock(return_value=SimpleNamespace(id=901)))
+        args = ("api", "user", "-1001", "-1002", .5, 1, 4, "")
+        with patch.object(history.bot_engine, "pyro_user_app", app), \
+             patch.object(history, "resolve_chat_id", AsyncMock(side_effect=lambda bot, ref: int(ref))), \
+             patch.object(history.run, "interval", AsyncMock()):
+            history.sync_state["params"] = {"mode": "api", "force_send": "1"}
+            await history.process_master_sync(*args)
+            result = history.sync_state["result"]
+            self.assertEqual((result["failed_batches"], result["failed"]), (1, 0))
+            rows = [row for row in await recovery.review_items() if row["status"] == "failed"]
+            self.assertEqual([row["id"] for row in rows], [1, 4])
+            self.assertIn("读取", rows[0]["reason"])
+            self.assertEqual(rows[0]["params"]["force_send"], "0")
+            app.copy_message.assert_not_awaited()
+            # 重新打开数据库后，补读仍只处理原会话的异常编号。
+            await database.close_db()
+            await database.init_db()
+            retry = RetrySelection(source=-1001, target=-1002, owner=0, ids=[1, 4])
+            await history.process_master_sync(*args, retry=retry)
+            self.assertEqual(app.get_messages.await_args.args, (-1001, [1, 4]))
+            self.assertEqual(app.copy_message.await_count, 1)
+            self.assertEqual(await database.get_target_msg_id(-1001, 2, -1002), 902)
+            self.assertEqual([(r["id"], r["status"]) for r in await recovery.review_items()], [(3, "unconfirmed")])
+
+    async def test_topics_fallback_distinguishes_read_error_from_missing_message(self):
+        from storage import recovery
+        items = self.messages()
+        for item in items:
+            item.empty, item.media_group_id = False, None
+        items[1].id = 4
+        app = SimpleNamespace(get_messages=AsyncMock(side_effect=[
+            TypeError("missing topics"), items[0], ValueError("broken item"), None, items[1], []]),
+            copy_message=AsyncMock(side_effect=[SimpleNamespace(id=901), SimpleNamespace(id=904)]))
+        with patch.object(history.bot_engine, "pyro_user_app", app), \
+             patch.object(history, "resolve_chat_id", AsyncMock(side_effect=lambda bot, ref: int(ref))), \
+             patch.object(history.run, "interval", AsyncMock()):
+            await history.process_master_sync("api", "user", "-1001", "-1002", .5, 1, 4, "")
+            result = history.sync_state["result"]
+            self.assertEqual((result["status"], result["sent"], result["failed_batches"]), ("partial_failed", 2, 1))
+            self.assertEqual([r["id"] for r in await recovery.review_items()], [2])
+            # 普通续传读到空号后也要消除对应的读取异常。
+            await history.process_master_sync("api", "user", "-1001", "-1002", .5, 2, 2, "")
+            self.assertEqual(await recovery.review_count(), 0)
+            self.assertEqual(app.copy_message.await_count, 2)
+
+    async def test_read_gap_defers_touching_album_only_and_keeps_next_album(self):
+        from storage import recovery
+
+        def photo(mid, album):
+            return SimpleNamespace(id=mid, empty=False, media_group_id=album,
+                                   photo=SimpleNamespace(file_id=str(mid)), text=None, caption=None)
+
+        app = SimpleNamespace(get_messages=AsyncMock(side_effect=[
+            [photo(100, 7)], TypeError("missing topics"), ValueError("broken item"),
+            photo(102, 7), photo(103, 8), photo(104, 8)]),
+            send_media_group=AsyncMock(return_value=[SimpleNamespace(id=903), SimpleNamespace(id=904)]))
+        with patch.object(history.bot_engine, "pyro_user_app", app), \
+             patch.object(history, "resolve_chat_id", AsyncMock(side_effect=lambda bot, ref: int(ref))), \
+             patch.object(history.run, "interval", AsyncMock()):
+            await history.process_master_sync("api", "user", "-1001", "-1002", .5, 1, 104, "")
+        self.assertEqual([r["id"] for r in await recovery.review_items()], [100, 101, 102])
+        self.assertEqual(await database.get_target_msg_id(-1001, 103, -1002), 903)
+        self.assertEqual(await database.get_target_msg_id(-1001, 104, -1002), 904)
+
+    async def test_album_read_gap_survives_type_filter_and_next_page_cancellation(self):
+        from storage import recovery
+
+        items = [SimpleNamespace(id=98, empty=False, media_group_id=7, photo=True),
+                 SimpleNamespace(id=99, empty=False, media_group_id=7, video=True)]
+        for end in (100, 101):
+            with self.subTest(end=end), \
+                 patch.object(history, "_safe_get_messages", AsyncMock(side_effect=[
+                     history._PartialReadError(items, [100], ValueError("bad item")), asyncio.CancelledError()])), \
+                 patch.object(history, "resolve_chat_id", AsyncMock(side_effect=lambda bot, ref: int(ref))), \
+                 patch.object(history.db, "get_all_settings", AsyncMock(return_value={"sync_video": "0"})), \
+                 patch.object(history, "sync_single_message", AsyncMock(return_value="sent_mapped")) as send, \
+                 patch.object(history.run, "interval", AsyncMock()):
+                await history.process_master_sync("api", "user", "-1001", str(-2000 - end), .5, 1, end, "")
+                send.assert_not_awaited()
+                rows = [r for r in await recovery.review_items() if r["target"] == str(-2000 - end)]
+                self.assertEqual({r["id"] for r in rows}, {98, 99, 100})
+                self.assertEqual(history.sync_state["result"]["status"], "failed" if end == 100 else "stopped")
+
+    async def test_network_exhaustion_keeps_only_attempted_batch_for_recovery(self):
+        from storage import recovery
+
+        app = SimpleNamespace(get_messages=AsyncMock(side_effect=history.SyncNetworkRetryExhaustedError("offline")))
+        with patch.object(history.bot_engine, "pyro_user_app", app), \
+             patch.object(history, "resolve_chat_id", AsyncMock(side_effect=lambda bot, ref: int(ref))):
+            await history.process_master_sync("api", "user", "-1001", "-1002", .5, 6, 205, "")
+        app.get_messages.assert_awaited_once()
+        self.assertEqual(history.sync_state["result"]["error"], "offline")
+        self.assertEqual([r["id"] for r in await recovery.review_items()], list(range(6, 106)))
+
     async def test_single_topics_keeps_receipt_and_second_run_does_not_send(self):
         app = SimpleNamespace(copy_message=AsyncMock(side_effect=TypeError("Messages.__init__ missing topics")))
         msg = self.messages()[0]

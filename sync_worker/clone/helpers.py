@@ -3,11 +3,14 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import database as db
 from services.sync_services import execute_with_network_retry, safe_execute
 
-from ..runtime import TEMP_DIR, sync_state
+from ..runtime import state, sync_state
 from ..runtime.flood_wait import wait_countdown
 
 
@@ -37,6 +40,23 @@ def _is_chat_forwards_restricted(exc: Exception) -> bool:
     return "chat_forwards_restricted" in text or "restricts forwarding content" in text
 
 
+_download_dir = ContextVar("clone_download_dir", default=state.TEMP_DIR)
+
+
+@contextmanager
+def clone_download_session(mode: str):
+    """相册下载子任务共享本次目录，退出时只清理本次残留文件。"""
+    if mode != "clone":
+        yield
+        return
+    with tempfile.TemporaryDirectory(prefix="clone-", dir=state.TEMP_DIR, ignore_cleanup_errors=True) as folder:
+        token = _download_dir.set(folder)
+        try:
+            yield
+        finally:
+            _download_dir.reset(token)
+
+
 def _build_temp_download_path(msg, msg_type: str) -> str:
     media_obj = getattr(msg, msg_type, None)
     original_name = str(getattr(media_obj, "file_name", "") or "").strip()
@@ -54,7 +74,7 @@ def _build_temp_download_path(msg, msg_type: str) -> str:
         }
         ext = ext or default_ext.get(msg_type, "")
         base_name = f"{msg_type}_{getattr(msg, 'id', 'media')}"
-    return os.path.join(TEMP_DIR, f"{getattr(msg, 'id', 'media')}_{base_name}{ext}")
+    return os.path.join(_download_dir.get(), f"{getattr(msg, 'id', 'media')}_{base_name}{ext}")
 
 
 def _get_media_thumbs(msg, msg_type: str):
@@ -64,7 +84,7 @@ def _get_media_thumbs(msg, msg_type: str):
 
 
 def _build_temp_thumbnail_path(msg, msg_type: str) -> str:
-    return os.path.join(TEMP_DIR, f"{getattr(msg, 'id', 'media')}_{msg_type}_thumb.jpg")
+    return os.path.join(_download_dir.get(), f"{getattr(msg, 'id', 'media')}_{msg_type}_thumb.jpg")
 
 
 async def _download_media_thumbnail(app, msg, msg_type: str) -> str | None:

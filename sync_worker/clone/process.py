@@ -51,8 +51,6 @@ from ..runtime import (
     DeliveryGuard,
     SyncDeliveryPendingError,
     SyncMappingPersistenceError,
-    TEMP_DIR,
-    clear_temp_dir_files,
     count_unmapped_group,
     finish_sync_session,
     record_success,
@@ -78,6 +76,7 @@ from .helpers import (
     _is_request_entity_too_large,
     _is_topics_parse_error,
     _parse_retry_after_seconds,
+    clone_download_session,
 )
 from ..json_import import process_json_sync
 from ..runtime.result import SyncResult
@@ -296,6 +295,13 @@ async def _download_clone_media_item(
         return await _download_normally()
 
 
+class _PartialReadError(Exception):
+    def __init__(self, messages, failed_ids, error):
+        super().__init__(f"逐条读取失败 ID {failed_ids}: {error}")
+        self.messages = messages
+        self.failed_ids = failed_ids
+
+
 async def _safe_get_messages(app, source_id, msg_ids):
     try:
         return await execute_with_network_retry(
@@ -308,6 +314,8 @@ async def _safe_get_messages(app, source_id, msg_ids):
         if "topics" not in str(exc).lower():
             raise
     result = []
+    failed_ids = []
+    first_error = None
     for msg_id in msg_ids:
         try:
             msg = await execute_with_network_retry(
@@ -316,9 +324,17 @@ async def _safe_get_messages(app, source_id, msg_ids):
                 sync_state=sync_state,
                 log_tag="SYNC_NETWORK_RETRY",
             )
-        except Exception:
-            msg = None
+        except SyncNetworkRetryExhaustedError:
+            raise
+        except Exception as exc:
+            if sync_state.get("stop_requested"):
+                raise
+            failed_ids.append(msg_id)
+            first_error = first_error or exc
+            continue
         result.append(msg)
+    if failed_ids:
+        raise _PartialReadError(result, failed_ids, first_error)
     return result
 
 
@@ -1226,6 +1242,7 @@ async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, s
             yield group
         return
     pending_album = []
+    disabled_types = {key for key, value in settings.items() if key.startswith("sync_") and value == "0"}
     selected_ids = sorted(run.item_ids) if run.item_ids else range(start_id, end_id + 1)
     for pos in range(0, len(selected_ids), 100):
         if sync_state["stop_requested"]:
@@ -1237,17 +1254,21 @@ async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, s
             messages = await _safe_get_messages(
                 app=app, source_id=source_id, msg_ids=ids,
             )
-        except SyncNetworkRetryExhaustedError:
-            raise
         except Exception as exc:
             if sync_state.get("stop_requested"):
                 return
             outcome.failed_batches += 1
-            # 中间一批读取失败时，不能把尚未读完整的相册当成完整发送。
-            outcome.record(SYNC_RESULT_FAILED, len(pending_album), ids=(m.id for m in pending_album))
-            pending_album = []
+            if isinstance(exc, _PartialReadError):
+                messages = exc.messages
+                outcome.unread_ids.update(exc.failed_ids)
+            else:
+                outcome.unread_ids.update(ids)
+                outcome.deferred_ids.update(m.id for m in pending_album)
+                pending_album = []
+                if isinstance(exc, SyncNetworkRetryExhaustedError):
+                    raise
+                messages = []
             await log_sync_error(f"读取消息失败 {chunk_start}-{chunk_end}", exc)
-            continue
         if sync_state["stop_requested"]:
             return
 
@@ -1259,23 +1280,39 @@ async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, s
             # 基础群也共享账号级消息编号，避免读到同一账号的其他会话。
             if getattr(msg, "chat", None) and msg.chat.id != source_id:
                 continue
-            _, sync_key = get_msg_meta(msg, mode)
-            if settings.get(sync_key, "1") == "0" and not is_unreadable_media(msg):
-                outcome.record(SYNC_RESULT_SKIPPED)
-                continue
             selected.append(msg)
 
         groups = group_messages(pending_album + selected)
         pending_album = []
+        if outcome.unread_ids:
+            # 先按原始相册判断，类型过滤不能遮住缺口。先登记批尾成员，下一页中断也能补读。
+            for group in groups:
+                if group[0].media_group_id and any(
+                    item.id - 1 in outcome.unread_ids or item.id + 1 in outcome.unread_ids for item in group
+                ):
+                    outcome.deferred_ids.update(item.id for item in group)
         if chunk_end < end_id and groups and groups[-1][0].media_group_id:
             # 批末相册留到下一批确认结束，避免同一相册被拆成两次发送。
             pending_album = groups.pop()
+        if outcome.deferred_ids:
+            groups = [g for g in groups if g[0].id not in outcome.deferred_ids]
+        if disabled_types:
+            ready = []
+            for group in groups:
+                allowed = [m for m in group if get_msg_meta(m, mode)[1] not in disabled_types or is_unreadable_media(m)]
+                if len(allowed) < len(group):
+                    outcome.record(SYNC_RESULT_SKIPPED, len(group) - len(allowed))
+                if allowed:
+                    ready.append(allowed)
+            groups = ready
         if run.scope and not sync_state["force_send"]:
             await delivery_batch.preload(source_id, run.scope[1], [m.id for g in groups for m in g])
         for group in groups:
             if sync_state["stop_requested"]:
                 return
             yield group
+    if not sync_state["stop_requested"]:
+        outcome.read_range = run.item_ids or selected_ids
 
 
 async def process_master_sync(
@@ -1302,7 +1339,7 @@ async def process_master_sync(
     error = ""
     stopped = False
     try:
-        with link_rewrite_session():
+        with link_rewrite_session(), clone_download_session(mode):
             await _run_master_sync(
                 mode, sender, source_id_raw, target_id_raw, delay, start_id, end_id,
                 json_path, force_send, json_source_username, json_media_group_window_seconds,
@@ -1377,10 +1414,6 @@ async def _run_master_sync(
             chat_id = None
     except Exception as exc:
         raise RuntimeError(format_channel_check_error(exc)) from exc
-
-    if mode == "clone":
-        await clear_temp_dir_files()
-        await db.add_log("INFO", "已清空 temp，准备下载")
 
     try:
         if mode in ["api", "clone"]:

@@ -67,9 +67,13 @@ class HistoryRun:
 
     async def finish(self):
         try:
-            if self.scope and self.outcome.failed_ids:
-                await recovery.save_failures(self.scope, self.outcome.failed_ids, sync_state["mode"],
-                                             self.outcome.reasons, sync_state.get("params"))
+            result = self.outcome
+            if self.scope and (result.failed_ids or result.unread_ids or
+                               (result.read_range and recovery.has_unread(self.scope))):
+                await recovery.save_failures(
+                    self.scope, result.failed_ids, sync_state["mode"], result.reasons, sync_state.get("params"),
+                    unread=result.unread_ids | result.deferred_ids, checked=result.read_range,
+                )
         finally:
             sync_state["last_scope"] = "/".join(map(str, self.scope)) if self.scope else ""
             sync_state["skipped"] = self.outcome.skipped

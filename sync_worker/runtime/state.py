@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import sqlite3
 from collections.abc import Awaitable, Callable
 
@@ -246,11 +245,3 @@ async def record_success(source_id, target_id, msg_id, target_msg_id, force_send
 def count_unmapped_group() -> None:
     """累计"已发送但拿不到新消息 ID"的媒体组，供任务结束汇总提示重复发送风险。"""
     sync_state["unmapped"] = int(sync_state.get("unmapped", 0) or 0) + 1
-
-
-async def clear_temp_dir_files() -> None:
-    for name in os.listdir(TEMP_DIR):
-        try:
-            os.remove(os.path.join(TEMP_DIR, name))
-        except Exception:
-            pass

@@ -5,7 +5,7 @@ import sqlite3
 from contextlib import closing
 import aiosqlite
 from app_paths import pyrogram_user_session_base
-from storage import state
+from storage import recovery, state
 from storage.connection import (
     _run_in_db,
 )
@@ -261,6 +261,7 @@ async def init_db():
         await _migrate_channel_mappings(conn)
         await _migrate_message_mappings(conn)
         await _ensure_supporting_tables(conn)
+        await recovery.load_unread_scopes(conn)
         await _seed_default_settings(conn)
         unknown_owner = await _freeze_legacy_saved_owner(conn)
         if unknown_owner:
