@@ -122,12 +122,21 @@ class AppConfigTests(unittest.TestCase):
 
         self.assertEqual(config["app"]["theme"], "clover")
 
-    def test_page_layout_defaults_to_single_for_new_config(self):
+    def test_page_layout_defaults_to_sidebar_for_new_config(self):
         config = app_config.get_config()
 
-        self.assertEqual(config["app"]["page_layout"], "single")
+        self.assertEqual(config["app"]["page_layout"], "sidebar")
         on_disk = json.loads(self.config_path.read_text(encoding="utf-8"))
-        self.assertEqual(on_disk["app"]["page_layout"], "single")
+        self.assertEqual(on_disk["app"]["page_layout"], "sidebar")
+
+    def test_empty_docker_mount_uses_first_run_layout_without_rewriting(self):
+        self.config_path.touch()
+
+        config = app_config.get_config()
+
+        self.assertTrue(app_config.get_setup_status(config)["first_run"])
+        self.assertEqual(config["app"]["page_layout"], "sidebar")
+        self.assertEqual(self.config_path.stat().st_size, 0)
 
     def test_old_config_defaults_to_single_without_rewriting(self):
         raw = {"telegram": {"bot_token": "abc"}, "app": {"theme": "mint"}}

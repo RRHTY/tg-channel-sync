@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 from fastapi import BackgroundTasks
 from fastapi import Form
 import database as db
+from services.forum_catalog import validate_topics
+from services.topics import Topics, topic_scope, review_scope, message_topic
 from services.dialogs import dialog_owner, dialog_session, resolve_dialog
 from services.sync_validation import load_json_export
 from services.sync_validation import validate_sync_request
@@ -66,14 +68,15 @@ def _reserve_history_start(func):
     return guarded
 
 
-async def _run_reserved_sync(sync_func, *args, account=None, owner=0, **kwargs):
+async def _run_reserved_sync(sync_func, *args, account=None, owner=0, topics=Topics(), **kwargs):
     try:
         if sync_state.get("stop_requested"):
             sync_state["result"] = SyncResult().snapshot(stopped=True)
             return
         sync_state["starting"] = False
         async with dialog_session(account, owner):
-            await sync_func(*args, **kwargs)
+            with topic_scope(topics):
+                await sync_func(*args, **kwargs)
     except asyncio.CancelledError:
         sync_state["result"] = SyncResult().snapshot(stopped=True)
         raise
@@ -105,6 +108,8 @@ async def start_sync(
     target_type: str = Form("channel"),
     source_type: Annotated[Literal["channel", "saved", "private"], Form()] = "channel",
     retry_selection: Annotated[str, Form()] = "",
+    source_topic_id: Annotated[int, Form()] = 0,
+    target_topic_id: Annotated[int, Form()] = 0,
 ):
     if mode == "json":
         source_type = "channel"
@@ -120,9 +125,12 @@ async def start_sync(
         force_send = "0"
         start_id = end_id = 0
     try:
+        topics = Topics(source_topic_id, target_topic_id)
         validate_sync_request(mode, sender, target_type, source_id, target_id, delay, start_id, end_id, json_media_group_window_seconds)
         if mode == "json":
             json_data = await asyncio.to_thread(load_json_export, json_path)
+            if topics.source and not any(message_topic(m) == topics.source for m in json_data["messages"]):
+                raise ValueError("导出文件没有匹配的话题标识，请使用 API 复制或下载重传")
     except ValueError as exc:
         return {"status": "error", "message": str(exc)}
     loaded_bot_engine = runtime._get_loaded_or_patched_bot_engine()
@@ -180,8 +188,21 @@ async def start_sync(
             if (retry.owner != actual_owner or retry.target != (-1 if is_saved_target else resolved_target)
                     or (resolved_source is not None and retry.source != resolved_source)):
                 return {"status": "error", "message": "补发来源、接收方或账号不匹配，请检查历史同步参数"}
-        if mode != "json" and resolved_source is not None and resolved_source == resolved_target:
-            return {"status": "error", "message": "来源和接收方不能相同"}
+            if retry.scope != review_scope(retry.source, retry.target, actual_owner, topics):
+                return {"status": "error", "message": "补发话题与原记录不一致，请核对来源和接收话题"}
+        same_chat = mode != "json" and resolved_source is not None and resolved_source == resolved_target
+        topics.validate(source_type, target_type, same_chat)
+        titles = await validate_topics(
+            loaded_bot_engine, topics, resolved_source, resolved_target, json_source=mode == "json",
+            bot_only=mode == "json" and sender == "bot",
+        )
+        # 话题编号只在当前群内有意义，运行时绑定已经核对的群 ID，避免用户名二次解析到别处。
+        if topics.source and mode != "json":
+            source_id = str(resolved_source)
+        if topics.target:
+            target_id = str(resolved_target)
+    except ValueError as exc:
+        return {"status": "error", "message": str(exc)}
     except Exception as exc:
         message = format_channel_check_error(exc)
         await db.add_sys_log("WARNING", f"启动任务失败: {message}")
@@ -212,6 +233,7 @@ async def start_sync(
         hash_perturb="1" if hash_perturb == "1" and not owner else "0",
         clone_fallback_to_user="1" if clone_fallback_to_user == "1" else "0",
     )
+    params.update(topics.fields, **titles)
     sync_state.update(params=params, result=None, retry_count=len(retry.ids) if retry else 0)
     background_tasks.add_task(
         _run_reserved_sync,
@@ -230,7 +252,7 @@ async def start_sync(
         hash_perturb == "1" and not owner,
         clone_fallback_to_user == "1",
         target_type,
-        account=account, owner=owner,
+        account=account, owner=owner, topics=topics,
         **({"retry": retry} if retry else {}),
         **({"json_data": json_data} if mode == "json" else {}),
     )

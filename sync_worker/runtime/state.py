@@ -11,6 +11,7 @@ import database as db
 from storage import delivery_batch
 from services.message_senders import SentResult, sender_identity
 from app_paths import temp_dir
+from services.topics import thread_kwargs
 from .flood_wait import wait_for_flood
 
 
@@ -62,13 +63,18 @@ class DeliveryClient:
         if name == "invoke":
             async def invoke(*args, **kwargs):
                 query = args[0] if args else kwargs.get("query")
-                if type(query).__name__.startswith("Send"):
+                # 原样转发和自定义富消息都走原始 RPC。解析 peer、构造请求时尚未投递，
+                # 只有真正调用 invoke 才能预留消息，不能拦截前置的上传或查找请求。
+                name = type(query).__name__
+                if name.startswith("Send") or name in {"ForwardMessages", "messages.sendMessage"}:
                     return await self._guard.send(lambda: method(*args, **kwargs), client=self._client)
                 return await method(*args, **kwargs)
 
             return invoke
         if name.startswith(("send_", "copy_")) and name not in {"send_code", "send_recovery_code", "send_chat_action"}:
             async def send(*args, **kwargs):
+                # 同一投递走备用账号或上传池时也必须保留目标话题。
+                kwargs.update(thread_kwargs())
                 return await self._guard.send(lambda: method(*args, **kwargs), client=self._client)
 
             return send
@@ -96,11 +102,28 @@ class DeliveryGuard:
         return DeliveryClient(client, self)
 
     @property
+    def reserved(self):
+        return self._prepared
+
+    @property
     def mapping_kwargs(self):
         values = {"owner_user_id": self.owner_user_id}
         if self.sender_identity is not None:
             values["sender_identity"] = self.sender_identity
         return values
+
+    async def reserve(self):
+        """在发送前原子占位；机器人批量复制可能使用多个底层请求，按整次投递只预留一次。"""
+        if self._prepared:
+            return
+        try:
+            await db.prepare_message_delivery(
+                self.source_id, self.target_id, self.msg_ids,
+                force=self.force_send, owner_user_id=self.owner_user_id,
+            )
+        except db.MessageDeliveryPendingError as exc:
+            raise SyncDeliveryPendingError(exc.source_id, exc.target_id, exc.msg_ids) from exc
+        self._prepared = True
 
     async def send(self, action: Callable[[], Awaitable[object]], *, client=None):
         if self._unconfirmed:
@@ -108,15 +131,7 @@ class DeliveryGuard:
         if self._has_result:
             return self._result
         while True:
-            if not self._prepared:
-                try:
-                    await db.prepare_message_delivery(
-                        self.source_id, self.target_id, self.msg_ids,
-                        force=self.force_send, owner_user_id=self.owner_user_id,
-                    )
-                except db.MessageDeliveryPendingError as exc:
-                    raise SyncDeliveryPendingError(exc.source_id, exc.target_id, exc.msg_ids) from exc
-                self._prepared = True
+            await self.reserve()
             try:
                 self._result = await action()
                 break

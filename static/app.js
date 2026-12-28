@@ -94,6 +94,7 @@ const app = createApp({
         sender: "bot",
         source_id: "",
         source_type: "channel",
+        source_topic_id: 0, target_topic_id: 0, source_topic_title: "", target_topic_title: "",
         target_id: "",
         start_id: "",
         end_id: "",

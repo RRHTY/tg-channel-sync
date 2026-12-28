@@ -41,7 +41,8 @@
     },
     async updateMapping(item, changes) {
       try {
-        api.ensureSuccess(await api.requestJson(`/api/mappings/${item.source_id}/${item.target_id}`, { method: "PATCH", json: changes }), "保存映射失败");
+        const suffix = item.rule_id ? "?rule_id="+item.rule_id : "";
+        api.ensureSuccess(await api.requestJson(`/api/mappings/${item.source_id}/${item.target_id}${suffix}`, { method: "PATCH", json: changes }), "保存映射失败");
         await this.loadMappings();
         return true;
       } catch (error) {
@@ -51,7 +52,9 @@
     },
     useMapping(item) {
       if (this.syncStatus.is_syncing || this.syncStarting) return this.showToast("请等待当前任务结束");
-      Object.assign(this.syncForm, { mode: "api", source_type: item.source_type || "channel",
+      Object.assign(this.syncForm, { mode: "api", start_id:"", end_id:"",
+        source_topic_id:item.source_topic_id || 0, target_topic_id:item.target_topic_id || 0,
+        source_topic_title:item.source_topic_title || "", target_topic_title:item.target_topic_title || "", source_type: item.source_type || "channel",
         source_id: item.source_type === "saved" ? "" : String(item.source_id),
         target_id: item.target_type === "saved" ? "" : String(item.target_id), target_type: item.target_type, force_send: "0" });
       this.selectWorkspace("history");
@@ -60,9 +63,10 @@
       });
       this.showToast("已填入源和目标，请检查范围后启动");
     },
-    async deleteMapping(sourceId, targetId) {
+    async deleteMapping(sourceId, targetId, ruleId) {
       try {
-        const suffix = targetId !== undefined ? `?target_id=${encodeURIComponent(targetId)}` : "";
+        let suffix = targetId !== undefined ? `?target_id=${encodeURIComponent(targetId)}` : "";
+        if(ruleId) suffix += "&rule_id=" + ruleId;
         const res = api.ensureSuccess(await api.deleteJson(`/api/mappings/${sourceId}${suffix}`), "删除自动同步失败");
         if (res.message) this.showToast(res.message);
         await this.loadMappings();

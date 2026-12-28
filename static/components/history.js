@@ -34,6 +34,8 @@ const SyncPanel = {
     },
     async begin(){
       this.formError = this.badField = '';
+      const problem = await this.$refs?.target?.validate();
+      if (problem) { this.badField = 'route'; this.formError = problem; return; }
       const message = await this.submit(this.form);
       if (!message) return;
       this.badField = /文件|JSON|接收方|目标|源频道|来源/.test(message) ? 'route'
@@ -46,6 +48,10 @@ const SyncPanel = {
     selectMode(mode){
       const currentMode = this.form.mode;
       if(currentMode === "clone" || currentMode === "json") this.hashPerturbByMode[currentMode] = this.form.hash_perturb;
+      if ((mode === 'json') !== (currentMode === 'json')) {
+        this.form.source_topic_id = 0;
+        this.form.source_topic_title = '';
+      }
       this.form.mode = mode;
       if(mode === "clone" || mode === "json"){
         this.form.hash_perturb = this.hashPerturbByMode[mode] ?? "1";
@@ -69,8 +75,10 @@ const SyncPanel = {
       <div class="task-route">
         <span v-if="active.mode==='json'" class="chat-name" :title="active.json_path">{{ basename(active.json_path) }}</span>
         <chat-name v-else :kind="active.source_type" :value="active.source_id"></chat-name>
+        <span v-if="active.source_topic_id">#{{active.source_topic_title || active.source_topic_id}}</span>
         <span aria-hidden="true">→</span>
         <chat-name :kind="active.target_type" :value="active.target_id"></chat-name>
+        <span v-if="active.target_topic_id">#{{active.target_topic_title || active.target_topic_id}}</span>
       </div>
       <div class="task-stats">
         <span v-if="status.retry_count">{{ $t('补发 {n} 条',{n:status.retry_count}) }}</span>
@@ -98,10 +106,20 @@ const SyncPanel = {
       <p v-if="accountInitializing" class="text-sm text-gray-500" role="status">{{ $t('正在连接 Telegram 账号，请稍候…') }}</p>
       <p v-else-if="needsLogin" class="inline-warning">{{ $t('请先登录 Telegram 账号才能使用此功能。') }}<button type="button" class="text-action" @click="$emit('open-settings')">{{ $t('前往设置登录') }}</button></p>
       <div class="sync-basics"><div class="form-row">
-        <chat-endpoint v-if="form.mode !== 'json'" label="来源" v-model:kind="form.source_type" v-model="form.source_id"></chat-endpoint>
+        <chat-endpoint v-if="form.mode !== 'json'" label="来源" :source="true" v-model:topic="form.source_topic_id" v-model:topic-title="form.source_topic_title"
+          @changed="form.start_id = form.end_id = ''; form.force_send = '0'" v-model:kind="form.source_type" v-model="form.source_id"></chat-endpoint>
         <field-group v-else label="JSON 文件路径" hint="填写运行本程序的电脑上的文件路径，图片和视频不要移出导出文件夹。Docker 用户请填写容器内路径。"><input :value="editingPath ? form.json_path : pathName" :title="form.json_path" @focus="editingPath=true" @blur="editingPath=false" @input="form.json_path=$event.target.value" :placeholder="$t('例如 D:/Export/result.json')" class="input-box font-mono text-sm"></field-group>
-        <chat-endpoint label="接收方" v-model:kind="form.target_type" v-model="form.target_id"></chat-endpoint>
+        <chat-endpoint label="接收方" ref="target" v-model:topic="form.target_topic_id" v-model:topic-title="form.target_topic_title" v-model:kind="form.target_type" v-model="form.target_id"></chat-endpoint>
       </div>
+        <div v-if="form.mode==='json'" class="json-topic-field">
+          <field-group label="来源话题 ID（可选）" hint="仅适用于带 topic_id 或 message_thread_id 的导出。普通回复 ID 不是话题 ID。">
+            <input class="input-box" type="number" min="1" :value="form.source_topic_id || ''" @input="form.source_topic_id=Number($event.target.value)" :placeholder="$t('留空导入全部')">
+          </field-group>
+        </div>
+        <div v-if="form.source_topic_id || form.target_topic_id" class="topic-route">
+          <span><template v-if="form.mode==='json'">{{pathName}}</template><chat-name v-else :kind="form.source_type" :value="form.source_id"></chat-name> <b v-if="form.source_topic_id">#{{form.source_topic_title || form.source_topic_id}}</b></span> →
+          <span><chat-name :kind="form.target_type" :value="form.target_id"></chat-name> <b v-if="form.target_topic_id">#{{form.target_topic_title || form.target_topic_id}}</b></span>
+        </div>
         <p v-if="badField==='route'" class="form-error" role="alert">{{ $tm(formError) }}</p>
       </div><div v-if="form.mode === 'api' || form.mode === 'clone'" class="form-row sync-range"><field-group label="起始消息 ID"><input v-model="form.start_id" type="number" min="0" :placeholder="$t('留空：从头开始')" class="input-box"></field-group><field-group label="结束消息 ID"><input v-model="form.end_id" type="number" min="0" :placeholder="$t('留空：直到最新')" class="input-box"></field-group></div>
       <p v-if="badField==='range'" class="form-error" role="alert">{{ $tm(formError) }}</p>

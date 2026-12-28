@@ -277,8 +277,19 @@ async def build_link_rewrite_context(bot, source_id, target_id, source_username_
 
 
 def _replace_msg_link(match, target_channel_ref: str, mapped_msg_id: int) -> str:
-    suffix = match.group("suffix") or ""
-    return f"{target_channel_ref}/{mapped_msg_id}{suffix}"
+    from services.topics import current_topics
+    topic = current_topics().destination
+    path = f"{topic}/" if topic else ""
+    # 保留时间戳、单张图片等参数；移除已经被新路径取代的旧 thread。
+    query = match.group("query") or ""
+    if "thread=" in query:
+        params = [part for part in query[1:].replace("&amp;", "&").split("&") if not part.startswith("thread=")]
+        query = ("?" + ("&amp;" if "&amp;" in query else "&").join(params)) if params else ""
+    return f"{target_channel_ref}/{path}{mapped_msg_id}{query}"
+
+
+# 带话题路径时最后一个数字才是消息 ID。来源群的 thread 参数不能带到目标群。
+_MESSAGE_PATH = r"(?:\d+/)?(?P<msg_id>\d+)\b(?P<query>\?[\w=&;.%+-]+)?"
 
 
 async def rewrite_message_links(text_html, source_id, link_context):
@@ -317,7 +328,7 @@ async def rewrite_message_links(text_html, source_id, link_context):
     if source_id != 0 and has_internal_channel_id(source_id):
         source_internal_id = str(abs(source_id)).removeprefix("100")
         await replace_pattern(
-            re.compile(rf"(?P<prefix>https?://t\.me/c/{re.escape(source_internal_id)}/)(?P<msg_id>\d+)(?P<suffix>\b)"),
+            re.compile(rf"(?P<prefix>https?://t\.me/c/{re.escape(source_internal_id)}/){_MESSAGE_PATH}"),
             f"https://t.me/c/{target_internal_id}",
         )
 
@@ -328,7 +339,7 @@ async def rewrite_message_links(text_html, source_id, link_context):
             else f"https://t.me/c/{target_internal_id}"
         )
         await replace_pattern(
-            re.compile(rf"(?P<prefix>https?://t\.me/{re.escape(link_context['source_username'])}/)(?P<msg_id>\d+)(?P<suffix>\b)"),
+            re.compile(rf"(?P<prefix>https?://t\.me/{re.escape(link_context['source_username'])}/){_MESSAGE_PATH}"),
             target_channel_ref,
         )
 

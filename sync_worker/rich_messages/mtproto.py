@@ -1,4 +1,5 @@
 """在现有辅助账号连接上读取、发送和编辑原生富消息，不升级 SDK 全协议层。"""
+from services.topics import raw_reply
 from pyrogram import raw
 
 from .mtproto_types import make_rich_type
@@ -53,7 +54,7 @@ async def send_rich_message(client, chat_id, rich, reply_to_id=None, *, random_i
     result = await client.invoke(make_rich_type(
         "messages.sendMessage", peer=peer, message="", random_id=random_id,
         rich_message=payload,
-        reply_to=raw.types.InputReplyToMessage(reply_to_msg_id=reply_to_id) if reply_to_id else None,
+        reply_to=raw_reply(reply_to_id),
     ))
     return _sent_message_id(result, random_id)
 

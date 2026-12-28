@@ -7,6 +7,9 @@ from aiogram.types import InputMediaVideo as AioVideo
 from aiogram.types import ReplyParameters
 from pyrogram.enums import ParseMode
 from storage import delivery_batch
+from services.topics import current_topics, matches_topic, thread_kwargs
+from .topic_history import topic_pages
+from ..runtime.topic_delivery import history_turn
 from sync_worker.runtime.control import run, checkpoint
 from sync_worker.runtime.flood_wait import wait_countdown
 from pyrogram.errors import BadRequest, Forbidden
@@ -192,7 +195,7 @@ class _SelectedMediaGroupClient:
 async def _copy_selected_api_media_group(app, group, **kwargs):
     # 单次调用使用独立视图，不修改共享 Client；SDK 只能看到选中的相册成员。
     # copy_media_group 的 file_id 路径会正确传递 spoiler，send_media_group 当前不会。
-    return await CopyMediaGroup.copy_media_group(_SelectedMediaGroupClient(app, group), **kwargs)
+    return await CopyMediaGroup.copy_media_group(_SelectedMediaGroupClient(app, group), **kwargs, **thread_kwargs())
 
 
 def _build_api_media_group_copy_kwargs(
@@ -1235,6 +1238,26 @@ def group_messages(messages):
     return grouped_msgs
 
 
+def _filter_group_types(groups, disabled_types, mode, outcome):
+    if not disabled_types:
+        return groups
+    ready = []
+    for group in groups:
+        allowed = [m for m in group if get_msg_meta(m, mode)[1] not in disabled_types or is_unreadable_media(m)]
+        if len(allowed) < len(group):
+            outcome.record(SYNC_RESULT_SKIPPED, len(group) - len(allowed))
+        if allowed:
+            ready.append(allowed)
+    return ready
+
+
+async def _ready_groups(source_id, groups, disabled_types, mode, outcome):
+    groups = _filter_group_types(groups, disabled_types, mode, outcome)
+    if run.scope and not sync_state["force_send"] and groups:
+        await delivery_batch.preload(source_id, run.scope[1], [m.id for g in groups for m in g])
+    return groups
+
+
 async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, settings, outcome):
     if source_id > 0:
         from .dialog_history import iter_dialog_history
@@ -1243,6 +1266,43 @@ async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, s
         return
     pending_album = []
     disabled_types = {key for key, value in settings.items() if key.startswith("sync_") and value == "0"}
+    source_topic = current_topics().source
+    if source_topic > 1 and not run.item_ids:
+        sync_state.update(total=0, discovering=True)
+        pages = topic_pages(app, source_id, source_topic, start_id, end_id)
+        resume_from = max(start_id, source_topic + 1)
+        while True:
+            # 只捕获读取阶段的异常。发送异常不应被误报为翻页失败，也不能假设缺口内每个 ID 都存在。
+            try:
+                page = await anext(pages)
+            except StopAsyncIteration:
+                break
+            except Exception as exc:
+                if sync_state["stop_requested"]:
+                    return
+                outcome.failed_batches += 1
+                outcome.deferred_ids.update(item.id for item in pending_album)
+                raise RuntimeError(
+                    f"话题 #{source_topic} 读取中断。请从消息 ID {resume_from} 继续同步以保留完整相册。{exc}"
+                ) from exc
+            groups = group_messages(pending_album + page)
+            pending_album = groups.pop() if groups and groups[-1][0].media_group_id else []
+            if pending_album:
+                resume_from = pending_album[0].id
+            elif page:
+                resume_from = page[-1].id + 1
+            for group in await _ready_groups(source_id, groups, disabled_types, mode, outcome):
+                if sync_state["stop_requested"]:
+                    return
+                yield group
+        if pending_album:
+            for group in await _ready_groups(source_id, [pending_album], disabled_types, mode, outcome):
+                if sync_state["stop_requested"]:
+                    return
+                yield group
+        if not sync_state["stop_requested"]:
+            outcome.read_range = range(start_id, end_id + 1)
+        return
     selected_ids = sorted(run.item_ids) if run.item_ids else range(start_id, end_id + 1)
     for pos in range(0, len(selected_ids), 100):
         if sync_state["stop_requested"]:
@@ -1280,6 +1340,9 @@ async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, s
             # 基础群也共享账号级消息编号，避免读到同一账号的其他会话。
             if getattr(msg, "chat", None) and msg.chat.id != source_id:
                 continue
+            if source_topic and not matches_topic(msg, source_topic):
+                outcome.record(SYNC_RESULT_SKIPPED)
+                continue
             selected.append(msg)
 
         groups = group_messages(pending_album + selected)
@@ -1296,18 +1359,7 @@ async def _iter_history_message_groups(app, source_id, start_id, end_id, mode, s
             pending_album = groups.pop()
         if outcome.deferred_ids:
             groups = [g for g in groups if g[0].id not in outcome.deferred_ids]
-        if disabled_types:
-            ready = []
-            for group in groups:
-                allowed = [m for m in group if get_msg_meta(m, mode)[1] not in disabled_types or is_unreadable_media(m)]
-                if len(allowed) < len(group):
-                    outcome.record(SYNC_RESULT_SKIPPED, len(group) - len(allowed))
-                if allowed:
-                    ready.append(allowed)
-            groups = ready
-        if run.scope and not sync_state["force_send"]:
-            await delivery_batch.preload(source_id, run.scope[1], [m.id for g in groups for m in g])
-        for group in groups:
+        for group in await _ready_groups(source_id, groups, disabled_types, mode, outcome):
             if sync_state["stop_requested"]:
                 return
             yield group
@@ -1435,44 +1487,45 @@ async def _run_master_sync(
             ):
                 if sync_state["stop_requested"]:
                     break
-                await checkpoint()
-                # 历史任务先记录本次结果再等发送间隔，避免进度落后一条。
-                # 自动轮询仍由单条和相册的发送函数自行等待。
-                if len(group) == 1:
-                    result = await sync_single_message(
-                        mode,
-                        sender,
-                        app,
-                        bot,
-                        source_id,
-                        target_id,
-                        group[0],
-                        0,
-                        force_send,
-                        hash_perturb=hash_perturb,
-                        clone_fallback_to_user=clone_fallback_to_user,
-                        include_external_source_header=include_external_source_header,
-                        chat_id=chat_id,
-                    )
-                    if result != SYNC_RESULT_STOPPED:
-                        outcome.record(result, ids=[group[0].id])
-                else:
-                    result = await sync_media_group(
-                        mode,
-                        sender,
-                        app,
-                        bot,
-                        source_id,
-                        target_id,
-                        group,
-                        0,
-                        force_send,
-                        hash_perturb=hash_perturb,
-                        clone_fallback_to_user=clone_fallback_to_user,
-                        include_external_source_header=include_external_source_header,
-                        chat_id=chat_id,
-                        outcome=outcome,
-                    )
+                async with history_turn(source_id, target_id, group):
+                    await checkpoint()
+                    # 历史任务先记录本次结果再等发送间隔，避免进度落后一条。
+                    # 自动轮询仍由单条和相册的发送函数自行等待。
+                    if len(group) == 1:
+                        result = await sync_single_message(
+                            mode,
+                            sender,
+                            app,
+                            bot,
+                            source_id,
+                            target_id,
+                            group[0],
+                            0,
+                            force_send,
+                            hash_perturb=hash_perturb,
+                            clone_fallback_to_user=clone_fallback_to_user,
+                            include_external_source_header=include_external_source_header,
+                            chat_id=chat_id,
+                        )
+                        if result != SYNC_RESULT_STOPPED:
+                            outcome.record(result, ids=[group[0].id])
+                    else:
+                        result = await sync_media_group(
+                            mode,
+                            sender,
+                            app,
+                            bot,
+                            source_id,
+                            target_id,
+                            group,
+                            0,
+                            force_send,
+                            hash_perturb=hash_perturb,
+                            clone_fallback_to_user=clone_fallback_to_user,
+                            include_external_source_header=include_external_source_header,
+                            chat_id=chat_id,
+                            outcome=outcome,
+                        )
                 if result in (SYNC_RESULT_SENT_MAPPED, SYNC_RESULT_FAILED):
                     await run.interval(safe_delay)
         else:

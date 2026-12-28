@@ -34,6 +34,29 @@ class FrontendInteractionTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_forum_link_and_endpoint_reset(self):
+        self.run_node(r'''
+context.URLSearchParams = URLSearchParams;
+vm.runInNewContext(fs.readFileSync('static/forum-topics.js','utf8'), context);
+vm.runInNewContext(require('./tests/frontend_assets.cjs').read('static/ui-components.js'), context);
+const {parseLink, TopicField} = context.window.TgcsTopics;
+assert.equal(parseLink('https://t.me/c/123456/38/75').group, '-100123456');
+assert.equal(parseLink('t.me/example/38/75').topic, 38);
+assert.equal(parseLink('https://t.me/example/75?thread=12').topic, 12);
+assert.equal(parseLink('https://t.me/example/75').topic, 0);
+const emitted = {};
+const field = {...context.window.TgcsUi.ChatEndpoint.methods,kind:'channel',$emit:(event,value)=>emitted[event]=value};
+field.input('https://t.me/c/123456/38/75');
+assert.equal(emitted['update:topic'],38);
+field.input('@new_group');
+assert.equal(emitted['update:topic'],0);
+assert.equal(emitted['update:topicTitle'],'');
+const popup = {chat:{id:'-100123456'},query:'t.me/c/222222/19/42',reference:'@demo_group'};
+assert.equal(TopicField.computed.manual.call(popup),-1);
+popup.query='t.me/c/123456/19/42';
+assert.equal(TopicField.computed.manual.call(popup),19);
+''')
+
     def test_filter_submission_is_single_and_failure_keeps_draft(self):
         self.run_node(r'''
 (async () => {

@@ -1,40 +1,34 @@
 # tg-channel-sync · Telegram Channel Sync & History Migration
 
-[简体中文](README.md) · **English** · [Download](https://github.com/RRHTY/tg-channel-sync/releases)
+[简体中文](README.md) · **English** · [Releases](https://github.com/RRHTY/tg-channel-sync/releases) · [Usage guide (Chinese)](docs/usage.md)
 
-## Overview
+A self-hosted tool for moving Telegram messages between channels, groups, Saved Messages and private chats. Manage sync rules and migration jobs in your browser.
 
-tg-channel-sync is a self-hosted Telegram channel forwarder and history migration tool with a Web UI. Use it for real-time channel mirroring, copying existing messages, restoring a Telegram Desktop JSON export, or downloading and re-uploading media. Windows and Linux executables include the runtime; Docker Compose is available for servers and NAS deployments.
+- **History migration** — Copy a range of message IDs or download and re-upload media. Resume an interrupted job or retry individual failures.
+- **Automatic sync** — Send new messages to one or more chats. For two-way sync between private chats or Saved Messages, add a rule in each direction.
+- **JSON import** — Restore a single chat from Telegram Desktop’s `result.json` and its media folders. This mode has known issues. Try a small export first.
 
-## Features
+You can filter by message type, replace text with regular expressions, and copy albums and rich messages. The app can restore replies and rewrite Telegram links when the referenced message has already reached the destination.
 
-| Mode | Purpose |
-| --- | --- |
-| Automatic sync | Forward new messages between channels, groups, Saved Messages and private chats with people or bots. For two-way private sync, add a rule in each direction. |
-| API history copy | Copy a selected message range through a signed-in auxiliary Telegram account. |
-| Media re-upload | Download media and upload it to the destination, including large files and media groups. |
-| JSON export restore | Import a single-chat `result.json` export from Telegram Desktop with its local media files. |
+## Forum topics
 
-Message-type filters, regular-expression rules, resumable history tasks, duplicate detection, and multiple upload bots are supported. Reply restoration and linked-message rewriting are best effort: the referenced messages must already have destination mappings. Full preservation of the source channel's structure is not guaranteed.
+For both history migration and automatic sync, choose **All topics**, **General** or one named topic as the source. Pick a single destination topic. To copy within one group, select two different topics.
 
-JSON import has unresolved bugs. Validate a small batch before a larger migration. It restores ordinary replies but cannot restore native quoted excerpts. The tool does not create Telegram exports or automatic backups.
+Sign in with a Telegram account to browse topics, or enter an ID directly. In `https://t.me/c/1234567890/38/75`, the topic ID is `38` and the message ID is `75`. Filtering a JSON export by topic requires an explicit `topic_id` or `message_thread_id` field.
 
-## Quick start
+## Download and run
 
-### Windows / Linux
+Extract the [Windows x64](https://github.com/RRHTY/tg-channel-sync/releases/download/v0.7.0/tg-channel-sync-v0.7.0-windows-x64.zip) or [Linux x64](https://github.com/RRHTY/tg-channel-sync/releases/download/v0.7.0/tg-channel-sync-v0.7.0-linux-x64.zip) archive. No Python installation is required. Before upgrading, back up `config.json` and `data/`.
 
-Download and extract the appropriate archive from [Releases](https://github.com/RRHTY/tg-channel-sync/releases). No Python installation is required.
+**Windows** — Double-click the extracted `.exe`.
 
-- **Windows x64:** open the extracted `.exe`.
-- **Linux x64:** run the executable after granting execute permission:
+**Linux** — Use a distribution with glibc 2.35 or later. Run these commands after extraction.
 
-  ```bash
-  cd tg-channel-sync-v0.6.4-linux-x64
-  chmod +x tg-channel-sync-v0.6.4-linux-x64
-  ./tg-channel-sync-v0.6.4-linux-x64
-  ```
-
-The Linux executable requires **glibc ≥ 2.35**; Alpine/musl is unsupported. Use Docker Compose when appropriate for your server.
+```bash
+cd tg-channel-sync-v0.7.0-linux-x64
+chmod +x tg-channel-sync-v0.7.0-linux-x64
+./tg-channel-sync-v0.7.0-linux-x64
+```
 
 ### Docker Compose
 
@@ -46,14 +40,14 @@ mkdir -p data temp
 docker compose up -d --build
 ```
 
-For an existing installation, keep your current `config.json`. PowerShell commands and persistence settings are documented in the [usage guide (Chinese)](docs/usage.md#docker-部署).
+Keep your existing configuration file if you already have one. The [Docker guide (Chinese)](docs/usage.md#docker-部署) covers PowerShell, volumes and remote access.
 
-Open `http://127.0.0.1:8011` and configure a Bot Token. API history copy and media re-upload also require API ID, API Hash, and auxiliary-account login. Keep `config.json` and `data/` when moving an installation or making a backup.
+### First run
 
-The UI supports English and Simplified Chinese. It uses the first supported browser language, falling back to English. Change it from the language icon beside GitHub, initial setup, or theme settings. Changes apply immediately and are remembered in your browser. Channel names, rule content, current message previews, and raw logs keep their original text.
+Open [the local dashboard](http://127.0.0.1:8011) and enter your bot token. For API copy or media re-upload, enter your API ID and API Hash, then sign in with your Telegram account. The interface follows your browser language. Use the language icon at the top to switch between English and Simplified Chinese.
 
 > [!WARNING]
-> The Web UI has no built-in authentication. Access is local-only by default. For remote access, use a VPN or an authenticated reverse proxy; do not expose the console directly to the public internet.
+> The dashboard has no built-in authentication. For remote access, use a VPN or an authenticated reverse proxy. Keep the dashboard off the public internet.
 
 ## Python libraries
 
@@ -77,3 +71,5 @@ See [requirements.txt](requirements.txt) for dependencies and the [development g
 ## License
 
 [MIT](LICENSE)
+
+Four-leaf clover artwork from [Google Noto Emoji](https://fonts.gstatic.com/s/e/notoemoji/latest/1f340/emoji.svg), [Apache 2.0](static/Noto-Emoji-LICENSE.txt).

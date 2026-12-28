@@ -53,6 +53,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
 }
 
+# 首次安装使用菜单布局。旧配置缺少布局字段时仍按 DEFAULT_CONFIG 显示单页。
+_FIRST_RUN_DEFAULTS = {"app": {"page_layout": "sidebar"}}
 _CONFIG_CACHE: dict[str, Any] | None = None
 
 
@@ -173,11 +175,12 @@ def load_config() -> dict[str, Any]:
     ensure_runtime_dirs()
     cfg_path = config_file()
     if not cfg_path.exists():
-        config = deepcopy(DEFAULT_CONFIG)
-        return save_config(config)
+        return save_config(_FIRST_RUN_DEFAULTS)
 
     try:
-        config = json.loads(cfg_path.read_text(encoding="utf-8"))
+        # Docker Compose 首次启动前要先创建空文件用于挂载，向导保存时再写入。
+        raw = cfg_path.read_text(encoding="utf-8")
+        config = json.loads(raw) if raw.strip() else _FIRST_RUN_DEFAULTS
     except Exception:
         config = deepcopy(DEFAULT_CONFIG)
     config = _normalize_config(config)

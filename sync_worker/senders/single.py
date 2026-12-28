@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from aiogram.types import ReplyParameters
 
+from services.topics import thread_kwargs
 from telegram_runtime import bot_pool
 
 from ..core.media import extract_upload_metadata
@@ -28,7 +29,7 @@ async def dynamic_send(
     is_bot = bot_pool.is_bot_client(identity_client)
     method_name = "send_message" if msg_type == "text" else f"send_{msg_type}"
     method = getattr(client, method_name, None) or getattr(client, "send_document")
-    kwargs = {"chat_id": chat_id}
+    kwargs = {"chat_id": chat_id, **thread_kwargs()}
     if msg_type != "sticker":
         kwargs["parse_mode"] = parse_mode
     if quote_data and reply_to_message_id:

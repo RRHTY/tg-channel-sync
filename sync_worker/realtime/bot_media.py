@@ -17,6 +17,8 @@ from sync_worker.senders import build_bot_media_group
 from sync_worker.senders import build_user_media_group
 from sync_worker.senders import send_user_media_group
 from sync_worker.senders import dynamic_send
+from services.topics import thread_kwargs
+from sync_worker.runtime.topic_delivery import may_switch_sender, realtime_sender
 from sync_worker.senders import resolve_upload_target
 from sync_worker.senders import should_fallback_to_user
 from telegram_runtime import state
@@ -99,7 +101,7 @@ async def _send_realtime_text_with_identity(chat_id, text_html, reply_to_id, quo
     client = state.aiogram_bot if sender == "bot" else state.pyro_user_app
     if sender == "user" and not getattr(client, "is_initialized", False):
         raise RuntimeError("实时同步使用辅助账号发送前，请先完成辅助账号登录")
-    sent = await execute_with_network_retry(
+    sent = await realtime_sender(execute_with_network_retry)(
         lambda: dynamic_send(
             client,
             "text",
@@ -136,7 +138,7 @@ async def _send_realtime_media_via_user(chat_id, msg_type, file_path, text_html,
     file_size = os.path.getsize(file_path)
     file_label = format_upload_label(msg_type, file_path)
     tracker = UploadProgressTracker(label_prefix, file_size)
-    sent = await execute_with_network_retry(
+    sent = await realtime_sender(execute_with_network_retry)(
         lambda: dynamic_send(
             state.pyro_user_app,
             msg_type,
@@ -174,7 +176,7 @@ async def _send_realtime_media_group_via_user(chat_id, downloaded_files, caption
         total_bytes=total_size,
         client=state.pyro_user_app,
     )
-    sent_msgs = await execute_with_network_retry(
+    sent_msgs = await realtime_sender(execute_with_network_retry)(
         lambda: send_user_media_group(state.pyro_user_app, **kwargs),
         action_label=action_label,
         log_tag="REALTIME_NETWORK_RETRY",
@@ -209,7 +211,7 @@ async def _send_realtime_media_upload(source_id, chat_id, message, msg_type, tex
             tracker = UploadProgressTracker(f"实时上传 [{upload_target['label']}]", file_size)
             media_arg = ProgressFSInputFile(file_path, tracker, file_label)
             try:
-                sent = await execute_with_network_retry(
+                sent = await realtime_sender(execute_with_network_retry)(
                     lambda: dynamic_send(
                         client,
                         msg_type,
@@ -227,6 +229,8 @@ async def _send_realtime_media_upload(source_id, chat_id, message, msg_type, tex
                 await note_upload_success(client, file_size)
                 return SentResult(sent.message_id, sender_identity(client))
             except Exception as exc:
+                if not may_switch_sender(exc):
+                    raise
                 retry_after = parse_retry_after_seconds(exc)
                 if retry_after is not None:
                     await mark_upload_bot_cooldown(client, retry_after + 1, f"REALTIME 消息ID:{message.message_id}")
@@ -291,14 +295,16 @@ async def _send_realtime_media_group_upload(source_id, chat_id, group, captions,
             if reply_to_id:
                 kwargs["reply_to_message_id"] = reply_to_id
             try:
-                sent_msgs = await execute_with_network_retry(
-                    lambda: client.send_media_group(**kwargs),
+                sent_msgs = await realtime_sender(execute_with_network_retry)(
+                    lambda: client.send_media_group(**kwargs, **thread_kwargs()),
                     action_label=f"实时媒体组发送 {group[0].message_id}",
                     log_tag="REALTIME_NETWORK_RETRY",
                 )
                 await note_upload_success(client, sum(file_sizes))
                 return SentResult([sent.message_id for sent in sent_msgs], sender_identity(client))
             except Exception as exc:
+                if not may_switch_sender(exc):
+                    raise
                 retry_after = parse_retry_after_seconds(exc)
                 if retry_after is not None:
                     await mark_upload_bot_cooldown(client, retry_after + 1, f"REALTIME 组首ID:{group[0].message_id}")

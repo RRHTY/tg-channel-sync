@@ -75,17 +75,20 @@ const FieldGroup = {
 
 // 输入停顿后才查名称。共享短期结果，切换辅助账号时清空。
 const titles = new Map();
-async function chatTitle(value, kind = 'channel') {
+async function chatInfo(value, kind = 'channel') {
   const ref = String(value || '').trim();
-  if (!/^(?:-?\d{4,16}|(?:@|https?:\/\/t\.me\/)[\w]{4,})$/i.test(ref) || kind === 'saved') return '';
+  if (!/^(?:-?\d{4,16}|(?:@|https?:\/\/t\.me\/)?[a-z]\w{3,})$/i.test(ref) || kind === 'saved') return {};
   const key = kind + '/' + ref;
   const cached = titles.get(key);
   if (cached && cached.until > Date.now()) return cached.promise;
   const promise = window.TgcsApi.getJson('/api/chat_title?kind=' + kind + '&ref=' + encodeURIComponent(ref))
-    .then(item => item.title || '').catch(() => '');
+    .then(item => item || {}).catch(() => ({}));
   if (titles.size > 100) titles.clear();
   titles.set(key, {promise, until:Date.now()+120000});
   return promise;
+}
+async function chatTitle(value, kind) {
+  return (await chatInfo(value, kind)).title || '';
 }
 const ChatName = {
   props: ['value', 'kind', 'onlyName'],
@@ -109,26 +112,64 @@ const ChatName = {
 };
 
 const ChatEndpoint = {
-  components: { FieldGroup, ChatName },
-  props: ["label", "kind", "modelValue"],
-  emits: ["update:kind", "update:modelValue"],
+  components: { FieldGroup, TopicField: window.TgcsTopics?.TopicField },
+  props: ["label", "kind", "modelValue", "topic", "topicTitle", "source", "fixed"],
+  emits: ["update:kind", "update:modelValue", "update:topic", "update:topicTitle", "changed"],
+  data: () => ({ chat:{}, timer:null, generation:0 }),
+  watch: {
+    lookup: { immediate:true, handler(){
+      const seq = ++this.generation;
+      clearTimeout(this.timer);
+      this.chat = {};
+      if(!this.modelValue || this.kind === 'saved') return;
+      this.timer = setTimeout(async () => {
+        const chat = await chatInfo(this.modelValue, this.kind);
+        if(seq === this.generation) this.chat = chat;
+      }, 500);
+    }}
+  },
+  computed:{
+    lookup(){ return this.kind + '/' + this.modelValue; },
+    showTopics(){ return this.kind === 'channel' && (this.chat.is_forum || Number(this.topic)>0); }
+  },
+  beforeUnmount(){ clearTimeout(this.timer); this.generation++; },
   methods: {
+    choose(topic, title){
+      this.$emit("update:topic", topic);
+      this.$emit("update:topicTitle", title || '');
+      this.$emit("changed");
+    },
     selectKind(kind) {
-      this.$emit("update:modelValue", "");
+      this.input('');
       this.$emit("update:kind", kind);
     },
+    input(value){
+      const link = this.kind==='channel' && window.TgcsTopics?.parseLink(value);
+      this.$emit("update:modelValue", link ? link.group : value);
+      this.choose(link?.topic || 0, '');
+    },
+    async validate(){
+      if (this.kind !== 'channel' || !this.modelValue) return '';
+      const key = this.lookup;
+      const chat = await chatInfo(this.modelValue, this.kind);
+      if (key !== this.lookup) return this.$t('会话已变更，请重新确认');
+      this.chat = chat;
+      if (chat.is_forum && !this.source && !Number(this.topic)) return this.$t('请选择接收话题');
+      return '';
+    }
   },
-  template: `<field-group :label="label" :hint="kind === 'private' ? '由已登录的 Telegram 账号收发。机器人私聊请先在 Telegram 中启动。' : ''">
-    <template #extra><chat-name :value="modelValue" :kind="kind" :only-name="true"></chat-name></template>
-    <div class="chat-endpoint">
+  template: `<field-group v-if="!fixed || showTopics" :label="label" :hint="kind === 'private' ? '由已登录的 Telegram 账号收发。机器人私聊请先在 Telegram 中启动。' : ''">
+    <template #extra><span class="chat-name" v-if="chat.title" :title="chat.title">{{chat.title}}</span></template>
+    <div v-if="!fixed" class="chat-endpoint">
       <select class="input-box" :title="$t(kind === 'private' ? '私聊（人 / 机器人）' : kind === 'saved' ? '收藏夹' : '频道 / 群组')" :value="kind" @change="selectKind($event.target.value)">
         <option value="channel">{{ $t('频道 / 群组') }}</option>
         <option value="saved">{{ $t('收藏夹') }}</option>
         <option value="private">{{ $t('私聊') }}</option>
       </select>
       <input v-if="kind !== 'saved'" class="input-box" :value="modelValue" :aria-label="$t(label) + ' · ' + $t('ID、@用户名或 t.me 链接')"
-        :title="$t('ID、@用户名或 t.me 链接')" :placeholder="$t('ID、用户名或链接')" @input="$emit('update:modelValue', $event.target.value)">
+        :title="$t('ID、@用户名或 t.me 链接')" :placeholder="$t('ID、用户名或链接')" @input="input($event.target.value)">
     </div>
+    <topic-field v-if="showTopics" :reference="modelValue" :chat="chat" :source="source" :topic="topic" :title="topicTitle" @choose="choose"></topic-field>
   </field-group>`,
 };
 

@@ -1,11 +1,11 @@
 // 历史任务提交与浏览器内的任务预设。
 (() => {
   const api = window.TgcsApi;
-  const syncParamKeys = ['mode', 'sender', 'source_id', 'target_id', 'start_id', 'end_id', 'json_path', 'json_source_username', 'json_media_group_window_seconds', 'delay', 'force_send', 'hash_perturb', 'clone_fallback_to_user', 'target_type'];
+  const syncParamKeys = ['mode', 'sender', 'source_topic_id', 'target_topic_id', 'source_topic_title', 'target_topic_title', 'source_id', 'target_id', 'start_id', 'end_id', 'json_path', 'json_source_username', 'json_media_group_window_seconds', 'delay', 'force_send', 'hash_perturb', 'clone_fallback_to_user', 'target_type'];
   function cleanSyncParams(value) {
     if (!value || !['api', 'json', 'clone'].includes(value.mode)) return null;
     const source_type = ['saved', 'private'].includes(value.source_type) ? value.source_type : 'channel';
-    return {source_type, ...Object.fromEntries(syncParamKeys.filter(key => typeof value[key] === 'string' || (typeof value[key] === 'number' && Number.isFinite(value[key]))).map(key => [key, value[key]]))};
+    return {source_type, source_topic_id:0, target_topic_id:0, source_topic_title:'', target_topic_title:'', ...Object.fromEntries(syncParamKeys.filter(key => typeof value[key] === 'string' || (typeof value[key] === 'number' && Number.isFinite(value[key]))).map(key => [key, value[key]]))};
   }
   const syncMethods = {
     loadSyncPresets() {
@@ -75,7 +75,7 @@
         if (retry) submitted.force_send = "0";
         const payload = api.buildFormData(submitted, {
           valueTransform(value, key) {
-            return value || (key === "start_id" || key === "end_id" ? "0" : "");
+            return value || (key === "start_id" || key === "end_id" || key.endsWith("_topic_id") ? "0" : "");
           },
         });
         if (retry) payload.set("retry_selection", JSON.stringify(retry));

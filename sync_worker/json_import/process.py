@@ -11,6 +11,7 @@ from pyrogram.errors import MediaEmpty, MediaInvalid
 
 import bot_engine
 import database as db
+from services.topics import current_topics, message_topic, thread_kwargs
 from app_config import get_config
 from services.sync_validation import load_json_export
 from services.export_paths import resolve_export_path
@@ -268,6 +269,7 @@ async def _send_json_text_parts_via_user(chat_id, text_parts, reply_to_id, *, in
     for index, text_part in enumerate(text_parts):
         sent = await _execute_with_retry(
             lambda text_part=text_part, part_reply_to_id=reply_to_id if index == 0 else None: app.send_message(
+                **thread_kwargs(),
                 chat_id=chat_id,
                 text=normalize_pyro_html(text_part),
                 parse_mode=ParseMode.HTML,
@@ -300,6 +302,7 @@ async def _send_json_text_via_bot(upload_target, sender, clone_fallback_to_user,
                     lambda text_part=text_part, part_reply_to_id=part_reply_to_id: upload_target["client"].send_message(
                         chat_id,
                         text_part,
+                        **thread_kwargs(),
                         parse_mode="HTML",
                         reply_to_message_id=part_reply_to_id,
                     ),
@@ -369,6 +372,7 @@ async def _send_json_single_via_user(chat_id, media_type, media_path, caption, r
         media_kwargs["force_document"] = True
     sent = await _execute_with_retry(
         lambda: getattr(app, f"send_{media_type}", app.send_document)(
+            **thread_kwargs(),
             chat_id=chat_id,
             **media_kwargs,
             **({} if media_type == "sticker" else caption_kwargs),
@@ -807,6 +811,10 @@ async def process_json_sync(
 
 
     messages = data.get("messages", [])
+    if current_topics().source:
+        messages = [m for m in messages if message_topic(m) == current_topics().source]
+        if not messages:
+            raise JsonSyncFatalError("导出文件没有匹配的话题标识，请使用 API 复制或下载重传")
     json_dir = os.path.dirname(os.path.abspath(json_path))
     try:
         if str(target_type or "").strip() == "saved":

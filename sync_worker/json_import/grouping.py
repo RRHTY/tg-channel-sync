@@ -70,6 +70,9 @@ def _json_should_append_to_heuristic_group(group: list[dict], msg: dict, window_
     curr_id = int(msg.get("id") or 0)
     if curr_id != prev_id + 1:
         return False
+    # 有话题标识的导出即使全群导入也不能跨话题推测相册。
+    if (prev.get("message_thread_id") or prev.get("topic_id")) != (msg.get("message_thread_id") or msg.get("topic_id")):
+        return False
     # 发送者和转发来源分别匹配。旧导出全部缺失时仍可合组，缺失值不能串联不同发送者。
     if not _same_peer(prev, msg, "from_id", "from") or not _same_peer(prev, msg, "forwarded_from_id", "forwarded_from"):
         return False

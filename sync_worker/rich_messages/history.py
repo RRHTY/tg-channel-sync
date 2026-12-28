@@ -4,6 +4,7 @@ from contextlib import AsyncExitStack
 from pyrogram import raw
 
 import database as db
+from services.topics import current_topics
 from services.sync_services import resolve_reply_target, SyncNetworkRetryExhaustedError, build_link_rewrite_context, execute_with_network_retry
 from sync_worker.core.media import get_reply_source_msg_id
 from sync_worker.runtime import (
@@ -61,7 +62,8 @@ async def copy_unreadable_history_message(mode, app, source_id, target_id, messa
                 app, target, source, message.id, sender=sender,
             ))
         reply_id = await resolve_reply_target(source_id, target_id, get_reply_source_msg_id(message, mode), "API", message.id)
-        copy_unchanged = mode == "api" and target == original
+        # 论坛中的原生转发只能指定话题根。需要恢复回复时改用带 reply_to 的富消息发送。
+        copy_unchanged = mode == "api" and target == original and not (reply_id and current_topics().destination)
         if copy_unchanged:
             send = lambda: copy_rich_message_via_user(app, source_id, message.id, chat_id, reply_id, sync_state=sync_state)
         elif mode == "clone" and sender != "user":

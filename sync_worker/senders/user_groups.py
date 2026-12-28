@@ -4,6 +4,7 @@ from pyrogram.methods.messages.send_media_group import SendMediaGroup
 from pyrogram.types import InputMediaDocument
 
 from ..runtime.state import DeliveryClient
+from services.topics import thread_kwargs
 
 
 class _DocumentAlbumClient:
@@ -25,6 +26,7 @@ class _DocumentAlbumClient:
 
 
 async def send_user_media_group(client, **kwargs):
+    kwargs.update(thread_kwargs())
     if not any(isinstance(item, InputMediaDocument) for item in kwargs["media"]):
         return await client.send_media_group(**kwargs)
     if isinstance(client, DeliveryClient):

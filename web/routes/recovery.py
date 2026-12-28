@@ -4,6 +4,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field, PrivateAttr
 
 from storage import recovery
+from services.topics import Topics, review_scope, MAX_TOPIC_ID
 from sync_worker.runtime import sync_state
 from sync_worker.runtime.control import run
 
@@ -14,10 +15,12 @@ class DeliveryScope(BaseModel):
     source: int
     target: int
     owner: int
+    source_topic_id: int = Field(default=0, ge=0, le=MAX_TOPIC_ID)
+    target_topic_id: int = Field(default=0, ge=0, le=MAX_TOPIC_ID)
 
     @property
     def scope(self):
-        return self.source, self.target, self.owner
+        return review_scope(self.source, self.target, self.owner, Topics(self.source_topic_id, self.target_topic_id))
 
 
 class RetrySelection(DeliveryScope):

@@ -6,63 +6,14 @@ from contextlib import closing
 import aiosqlite
 from app_paths import pyrogram_user_session_base
 from storage import recovery, state
+from storage.topic_schema import ensure_topic_table, migrate_topic_deliveries
 from storage.connection import (
     _run_in_db,
 )
 
 
 async def _migrate_channel_mappings(conn: aiosqlite.Connection) -> None:
-    old_channel_rows = []
-    old_channel_sql_row = await (
-        await conn.execute(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'channel_mappings'"
-        )
-    ).fetchone()
-    if old_channel_sql_row and "source_id INTEGER NOT NULL UNIQUE" in (old_channel_sql_row[0] or ""):
-        old_channel_rows = await (await conn.execute("SELECT source_id, target_id FROM channel_mappings")).fetchall()
-        await conn.execute("ALTER TABLE channel_mappings RENAME TO channel_mappings_old")
-
-    await conn.execute(
-        "CREATE TABLE IF NOT EXISTS channel_mappings ("
-        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-        "source_id INTEGER NOT NULL, "
-        "target_id INTEGER NOT NULL, "
-        "UNIQUE(source_id, target_id))"
-    )
-    if old_channel_rows:
-        await conn.executemany(
-            "INSERT OR IGNORE INTO channel_mappings (source_id, target_id) VALUES (?, ?)",
-            old_channel_rows,
-        )
-        await conn.execute("DROP TABLE channel_mappings_old")
-    for column_name, column_sql in (
-        ("realtime_sender", "ALTER TABLE channel_mappings ADD COLUMN realtime_sender TEXT NOT NULL DEFAULT 'bot'"),
-        (
-            "realtime_fallback_to_user",
-            "ALTER TABLE channel_mappings ADD COLUMN realtime_fallback_to_user INTEGER NOT NULL DEFAULT 1",
-        ),
-        (
-            "realtime_hash_perturb",
-            "ALTER TABLE channel_mappings ADD COLUMN realtime_hash_perturb INTEGER NOT NULL DEFAULT 0",
-        ),
-        ("source_mode", "ALTER TABLE channel_mappings ADD COLUMN source_mode TEXT NOT NULL DEFAULT 'bot'"),
-        ("source_ref", "ALTER TABLE channel_mappings ADD COLUMN source_ref TEXT NOT NULL DEFAULT ''"),
-        (
-            "last_polled_message_id",
-            "ALTER TABLE channel_mappings ADD COLUMN last_polled_message_id INTEGER NOT NULL DEFAULT 0",
-        ),
-        # 目标类型判别列："channel"(默认/既有，普通频道/群组) | "saved"(收藏夹/Saved Messages)。
-        # saved 目标在 target_id 中存 SAVED_MESSAGES_TARGET_ID(-1) 占位值，避免存真实 own id 产生 stale-id。
-        ("target_type", "ALTER TABLE channel_mappings ADD COLUMN target_type TEXT NOT NULL DEFAULT 'channel'"),
-        ("dialog_owner", "ALTER TABLE channel_mappings ADD COLUMN dialog_owner INTEGER NOT NULL DEFAULT 0"),
-        ("enabled", "ALTER TABLE channel_mappings ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1"),
-        ("source_title", "ALTER TABLE channel_mappings ADD COLUMN source_title TEXT NOT NULL DEFAULT ''"),
-        ("target_title", "ALTER TABLE channel_mappings ADD COLUMN target_title TEXT NOT NULL DEFAULT ''"),
-    ):
-        try:
-            await conn.execute(column_sql)
-        except Exception:
-            pass
+    await ensure_topic_table(conn, "channel_mappings")
 
 
 async def _migrate_message_mappings(conn: aiosqlite.Connection) -> None:
@@ -129,34 +80,7 @@ async def _ensure_supporting_tables(conn: aiosqlite.Connection) -> None:
     await conn.execute(
         "CREATE INDEX IF NOT EXISTS saved_outputs ON saved_message_mappings (owner_user_id, target_msg_id)"
     )
-    await conn.execute(
-        "CREATE TABLE IF NOT EXISTS saved_poll_positions ("
-        "owner_user_id INTEGER NOT NULL CHECK(owner_user_id > 0), "
-        "source_id INTEGER NOT NULL, source_ref TEXT NOT NULL, "
-        "last_polled_message_id INTEGER NOT NULL DEFAULT 0, "
-        "PRIMARY KEY(owner_user_id, source_id, source_ref))"
-    )
-    await conn.execute(
-        "CREATE TABLE IF NOT EXISTS message_sync_receipts ("
-        "source_channel_id INTEGER NOT NULL, "
-        "source_msg_id INTEGER NOT NULL, "
-        "target_channel_id INTEGER NOT NULL, "
-        "owner_user_id INTEGER NOT NULL DEFAULT 0, "
-        "status TEXT NOT NULL CHECK(status IN ('sending', 'unconfirmed')), "
-        "reason TEXT NOT NULL DEFAULT '', "
-        "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
-        "PRIMARY KEY(source_channel_id, source_msg_id, target_channel_id, owner_user_id))"
-    )
-    await conn.execute(
-        "CREATE TABLE IF NOT EXISTS history_failures ("
-        "source_channel_id INTEGER NOT NULL, target_channel_id INTEGER NOT NULL, owner_user_id INTEGER NOT NULL, "
-        "source_msg_id INTEGER NOT NULL, mode TEXT NOT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
-        "PRIMARY KEY(source_channel_id,target_channel_id,owner_user_id,source_msg_id))"
-    )
-    failure_columns = {row[1] for row in await (await conn.execute("PRAGMA table_info(history_failures)")).fetchall()}
-    for name in ("reason", "params"):
-        if name not in failure_columns:
-            await conn.execute(f"ALTER TABLE history_failures ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
+    await migrate_topic_deliveries(conn)
     await conn.execute(
         "CREATE TABLE IF NOT EXISTS system_logs ("
         "id INTEGER PRIMARY KEY AUTOINCREMENT, "

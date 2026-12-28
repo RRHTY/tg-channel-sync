@@ -3,6 +3,7 @@ import asyncio
 from time import monotonic
 
 import database as db
+from services.topics import review_scope
 from storage import recovery, delivery_batch
 from .state import sync_state
 
@@ -54,7 +55,7 @@ class HistoryRun:
                 timer.cancel()
 
     async def bind(self, source, target):
-        self.scope = (source, target, db.get_mapping_owner_id(target))
+        self.scope = review_scope(source, target, db.get_mapping_owner_id(target))
         if self.request:
             if self.request.scope != self.scope:
                 raise ValueError("补发来源、接收方或账号不匹配，请检查历史同步参数")
@@ -68,7 +69,7 @@ class HistoryRun:
     async def finish(self):
         try:
             result = self.outcome
-            if self.scope and (result.failed_ids or result.unread_ids or
+            if self.scope and (result.failed_ids or result.unread_ids or result.deferred_ids or
                                (result.read_range and recovery.has_unread(self.scope))):
                 await recovery.save_failures(
                     self.scope, result.failed_ids, sync_state["mode"], result.reasons, sync_state.get("params"),

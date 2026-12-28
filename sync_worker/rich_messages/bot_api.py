@@ -1,4 +1,5 @@
 """沿用现有 aiogram 会话调用富消息 API，不另建客户端或改变代理配置。"""
+from services.topics import thread_kwargs
 from aiogram.methods.base import TelegramMethod
 from aiogram.types import Message, ReplyParameters
 
@@ -10,6 +11,7 @@ class SendRichMessage(TelegramMethod[Message]):
     __returning__ = Message
     chat_id: int | str
     rich_message: dict
+    message_thread_id: int | None = None
     reply_parameters: ReplyParameters | None = None
 
 
@@ -40,7 +42,7 @@ def rich_reply_parameters(reply_to_id, quote=None):
 
 async def send_rich_message(bot, chat_id, rich_message, reply_to_id=None, quote=None):
     return await bot(SendRichMessage(
-        chat_id=chat_id,
+        chat_id=chat_id, **thread_kwargs(),
         rich_message=to_input_rich_message(rich_message),
         reply_parameters=rich_reply_parameters(reply_to_id, quote),
     ))

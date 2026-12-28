@@ -5,6 +5,8 @@ import asyncio
 import database as db
 from app_config import get_config
 from services.dialogs import dialog_session
+from services.topics import Topics, matches_topic
+from sync_worker.runtime.topic_delivery import mapped_turn
 from services.sync_services import (
     begin_saved_messages_operation,
     finish_saved_messages_operation,
@@ -114,6 +116,9 @@ async def _poll_group(bot, user_app, group):
     messages = await load_public_channel_new_messages(user_app, source_ref, last_message_id)
     if not messages:
         return
+    # 公开用户名可能转让。不能将新群的消息按旧规则投递或推进旧群游标。
+    if any(getattr(getattr(m, "chat", None), "id", source_id) != source_id for m in messages):
+        raise ValueError("轮询来源群 ID 已变更，请重新核对映射")
 
     # 每个来源轮流处理最多 20 组；页尾未读完的相册留给下一页。
     more = len(messages) == 100
@@ -138,9 +143,13 @@ async def _poll_group(bot, user_app, group):
     previous_mode = sync_state.get("mode", "")
     sync_state["mode"] = "DIALOG" if owner else "PUBLIC"
     paused_targets = set()
+    has_topic_rules = any(rule.get("rule_id") for rule in group["mappings"])
+    failed = None
     try:
         for index, message_group in enumerate(group_messages(messages)):
             if index >= 20:
+                if failed:
+                    raise failed
                 return True
             if sync_state.get("is_syncing") or not message_group:
                 return
@@ -148,7 +157,10 @@ async def _poll_group(bot, user_app, group):
             selected = [msg for msg in message_group if msg.id not in ignored] if owner else message_group
             for target_mapping in group["mappings"]:
                 target_id = int(target_mapping["target_id"])
-                if target_id in paused_targets:
+                rule_id = target_mapping.get("rule_id")
+                position = (target_id, rule_id)
+                key = {"rule_id": rule_id, **Topics.from_mapping(target_mapping).fields} if rule_id else {}
+                if position in paused_targets:
                     continue
                 saved_operation = await begin_saved_messages_operation(target_mapping.get("target_type"), target_id)
                 try:
@@ -163,27 +175,36 @@ async def _poll_group(bot, user_app, group):
                             or client_owner != mapping_owner
                         ):
                             raise ValueError("收藏夹轮询账号已变更或未完成登录，请重新获取当前账号的映射")
-                    if not await db.is_channel_mapping_enabled(source_id, target_id):
-                        paused_targets.add(target_id)
+                    if not await db.is_channel_mapping_enabled(source_id, target_id, **key):
+                        paused_targets.add(position)
                         continue
                     if group_max_id <= int(target_mapping.get("last_polled_message_id", last_message_id)):
                         continue
-                    result = "skipped" if not selected else await _process_public_target(
-                        bot,
-                        user_app,
-                        source_id,
-                        target_mapping,
-                        selected,
-                        include_external_source_header,
-                        source_username_override,
-                    )
+                    # 即使不匹配本话题也要推进本规则断点，否则会无限读取同一页。
+                    result = "skipped"
+                    topic = target_mapping.get("source_topic_id", 0)
+                    if selected and matches_topic(selected[0], topic):
+                        async with mapped_turn(target_mapping, source_id, (m.id for m in selected)):
+                            result = await _process_public_target(
+                                bot, user_app, source_id, target_mapping, selected,
+                                include_external_source_header, source_username_override,
+                            )
                     if result not in PROCESSED_SYNC_RESULTS:
                         raise RuntimeError(
                             f"轮询消息处理未完成: source={source_id} target={target_id} group_max_id={group_max_id} result={result}"
                         )
-                    await db.update_public_user_poll_position(source_id, source_ref, group_max_id, target_id=target_id)
+                    await db.update_public_user_poll_position(source_id, source_ref, group_max_id,
+                                                              target_id=target_id, **key)
+                except Exception as exc:
+                    if not has_topic_rules:
+                        raise
+                    # 失败的话题保留原断点，允许其他目标继续消费本页。
+                    paused_targets.add(position)
+                    failed = failed or exc
                 finally:
                     await finish_saved_messages_operation(saved_operation)
+        if failed:
+            raise failed
         return more and not paused_targets
     finally:
         sync_state["mode"] = previous_mode

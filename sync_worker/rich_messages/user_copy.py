@@ -1,6 +1,7 @@
 """由 Telegram 服务端原样复制富消息，绕过旧 SDK 的 Message.copy 重建过程。"""
 from types import SimpleNamespace
 
+from services.topics import current_topics, raw_reply
 from pyrogram import raw
 from services.sync_services import execute_with_network_retry
 
@@ -16,7 +17,9 @@ async def copy_rich_message_via_user(user, source_id, message_id, target_id, rep
         from_peer=await user.resolve_peer(source_id),
         to_peer=await user.resolve_peer(target_id),
         id=[message_id], random_id=[random_id], drop_author=True,
-        reply_to=raw.types.InputReplyToMessage(reply_to_msg_id=reply_to_id) if reply_to_id else None,
+        # ForwardMessages 的论坛位置使用 top_msg_id，不能同时传普通回复字段。
+        top_msg_id=current_topics().destination or None,
+        reply_to=None if current_topics().destination else raw_reply(reply_to_id),
     )
     result = await execute_with_network_retry(
         lambda: user.invoke(request), action_label=f"富消息原样复制 {message_id}",

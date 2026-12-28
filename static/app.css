@@ -282,19 +282,7 @@ button:disabled { cursor: not-allowed; opacity: 0.55; box-shadow: none; }
     align-items: center;
 }
 .brand-block { gap: 0.7rem; min-width: 0; }
-.brand-mark {
-    display: grid;
-    width: 2.55rem;
-    height: 2.55rem;
-    flex: 0 0 auto;
-    place-items: center;
-    border-radius: 0.85rem;
-    background: linear-gradient(135deg, var(--primary-bright), var(--primary) 56%, var(--info));
-    box-shadow: 0 10px 24px color-mix(in srgb, var(--primary-dark) 22%, transparent);
-    color: var(--on-primary);
-    font-size: 1rem;
-    font-weight: 800;
-}
+.brand-mark { display: block; width: 2.55rem; height: 2.55rem; flex: 0 0 auto; }
 .brand-title { color: #111827; font-size: 1rem; font-weight: 800; line-height: 1.2; }
 .brand-subtitle { margin-top: 0.12rem; color: #98a2b3; font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; }
 .header-actions { gap: 0.8rem; }
@@ -1705,7 +1693,7 @@ textarea.input-box {
     .app-header .header-meta { align-self: center; gap: 3px; }
     .app-header .brand-block { gap: 6px; }
     .app-header .brand-title { font-size: 14px; }
-    .app-header .brand-mark { display: none; }
+    .app-header .brand-mark { display: block; width: 28px; height: 28px; }
     .app-header .nav-btn { padding: 6px 10px; }
     .app-header .version-badge { max-width: 24vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     :root .workspace-body .history-workspace .sync-range { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -1749,3 +1737,51 @@ textarea.input-box {
     .history-shortcuts { gap: 6px; margin-right: 6px; padding-left: 6px; }
     .history-tools .preset-toggle { padding-inline: 7px; font-size: 13px; gap: 6px; }
 }
+
+/* 话题选项只在会话识别后占用空间，普通频道与私聊沿用原表单布局。 */
+.forum-field { margin-top: 9px; min-width: 0; }
+.forum-choice.input-box {
+    display: flex; align-items: center; gap: 9px; width: 100%; min-height: 44px;
+    text-align: left; background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 65%, var(--line));
+    color: var(--primary-ink);
+}
+.forum-label, .forum-choice small, .forum-choice svg { flex: none; }
+.forum-label { font-size: 12px; }
+.forum-choice strong { flex: 1; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.forum-dialog {
+    position: fixed; inset: 0; margin: auto; box-sizing: border-box; width: min(460px, 94vw);
+    max-height: 90dvh; border: 1px solid var(--line); border-radius: 18px; padding: 20px;
+    background: white; color: var(--ink); box-shadow: 0 15px 80px #13203936;
+}
+.forum-dialog::backdrop { background: #17203355; }
+.forum-dialog header, .forum-dialog footer, .forum-search, .forum-choices button {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.forum-dialog h3 { font-size: 17px; font-weight: 700; }
+.forum-search { margin: 12px 0; }
+.forum-search .input-box { flex: 1; min-width: 0; }
+:root .workspace-body .forum-search .btn-secondary { flex: none; width: auto; min-width: 58px; margin: 0; }
+.forum-group { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.forum-choices { max-height: min(40dvh, 340px); overflow-y: auto; }
+.forum-choices button { width: 100%; min-height: 44px; border-radius: 10px; text-align: left; padding: 8px 10px; }
+.forum-choices button span { flex: 1; overflow-wrap: anywhere; }
+.forum-choices button:hover, .forum-choices [aria-pressed=true] { background: var(--primary-soft); color: var(--primary-ink); }
+.forum-choices [aria-pressed=true] { font-weight: 700; }
+.forum-choices button:disabled { opacity: .55; cursor: not-allowed; }
+.forum-dialog footer { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; justify-content: flex-end; }
+.forum-dialog .text-action { min-height: 36px; }
+.forum-dialog button:focus-visible, .forum-choice:focus-visible { outline: 2px solid var(--primary-dark); outline-offset: -2px; }
+.topic-tag { color: var(--primary-ink); }
+.topic-route {
+    display: flex; align-items: center; gap: 9px; margin-top: 10px; padding: 10px 12px;
+    background: var(--primary-soft); color: var(--primary-ink); border-radius: 10px; font-size: 13px;
+}
+.topic-route span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.json-topic-field { margin-top: 10px; }
+.form-row:has(.forum-field) { align-items: start; }
+@media (max-width: 520px) {
+    .forum-dialog { padding: 16px; }
+    .forum-dialog .text-action { min-height: 44px; }
+    .forum-choice.input-box { gap: 6px; }
+}
+.edit-topics:not(:has(.forum-field)) { display:none; }

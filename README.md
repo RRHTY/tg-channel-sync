@@ -1,52 +1,29 @@
 # tg-channel-sync · 杏铃同步台
 
-[简体中文](README.md) · [English](README_EN.md)
+**简体中文** · [English](README_EN.md) · [使用指南](docs/usage.md) · [开发与构建](docs/development.md) · [版本记录](https://github.com/RRHTY/tg-channel-sync/releases)
 
-## English overview
+自托管的 Telegram 消息迁移工具。用浏览器管理频道、群组、收藏夹和私聊之间的同步任务。
 
-tg-channel-sync is a self-hosted **Telegram channel forwarder and history migration tool** with a Web UI. It combines real-time channel sync and mirroring, many-to-many message routing, API-based history copying, Telegram Desktop JSON export restoration, and media download and re-upload. Native Windows x64 and Linux x64 builds run without installing Python; Docker Compose is also supported.
+- **迁移历史**　按消息 ID 范围复制，或下载媒体后重新上传。中断后可以续传，失败的消息可单独补发。
+- **自动同步**　按规则把新消息发到一个或多个会话。[私聊和收藏夹](docs/usage.md#收藏夹与私聊)可设置双向同步。
+- **[话题群](docs/usage.md#话题群)**　历史同步和自动同步都能选来源和接收话题。例如，把一个群的「公告」同步到另一个群的「通知」，也可以在同一群的两个话题间复制。
+- **[JSON 导入](docs/usage.md#json-导入)**　用 Telegram Desktop 导出的单个聊天记录（`result.json` 和媒体目录）恢复消息。导入仍有已知问题，建议先用少量消息试一次。
 
-Configure Telegram access, mappings and filters, and monitor tasks and logs in your browser. History tasks can resume using stored progress, with best-effort album and reply handling and link rewriting for already synchronized messages. The Python backend uses **aiogram, Pyrofork, FastAPI and aiosqlite**. See the [English README](README_EN.md) for setup, dependencies and limitations.
+支持按消息类型筛选、正则替换、相册和[富消息](docs/usage.md#富消息)。如果被引用的消息已同步到接收方，程序会尝试还原回复并改写消息链接。
 
-## 中文介绍
+## 下载与运行
 
-自托管的 Telegram 频道同步与历史迁移工具。提供 Web 控制台、Windows / Linux 原生发行包和 Docker 部署方式。
+下载 [Windows x64](https://github.com/RRHTY/tg-channel-sync/releases/download/v0.7.0/tg-channel-sync-v0.7.0-windows-x64.zip) 或 [Linux x64](https://github.com/RRHTY/tg-channel-sync/releases/download/v0.7.0/tg-channel-sync-v0.7.0-linux-x64.zip) 压缩包，解压即可使用，无需安装 Python。升级前请先备份 `config.json` 和 `data/`。
 
-[下载](https://github.com/RRHTY/tg-channel-sync/releases) · [使用指南](docs/usage.md) · [开发与构建](docs/development.md)
+**Windows** 双击解压目录中的 `.exe`。
 
-## 功能
+**Linux** 需要 glibc 2.35 或更高版本。解压后运行以下命令。
 
-| 模式 | 用途 |
-| --- | --- |
-| 自动同步 | 频道、群组、收藏夹、个人和机器人私聊之间转发新消息，支持多对多映射和[私聊双向同步](docs/usage.md#收藏夹与私聊) |
-| API 复制 | 通过辅助账号复制指定范围内的历史消息 |
-| 下载重传 | 下载媒体后重新上传，支持大文件和媒体组 |
-| JSON 导入 | 从 Telegram Desktop 单聊天导出的 `result.json` 和本地媒体恢复消息 |
-
-支持类型与正则过滤、尽量恢复回复关系、消息链接改写、历史任务续传及多 Bot 上传池。具体支持范围见[功能矩阵](docs/usage.md#功能矩阵)。
-
-支持 Telegram Premium 富文本编辑器的结构化消息，包括标题、表格、列表和内嵌媒体；普通格式与富消息的入口、权限要求见[富消息说明](docs/usage.md#telegram-富文本编辑器与富消息)。
-
-界面支持简体中文和 English，默认跟随浏览器语言。可通过顶部语言图标、首次设置页或主题设置即时切换，选择保存在当前浏览器中。
-
-JSON 导入仍有问题待修复，建议先验证少量消息。
-
-## 快速开始
-
-### 原生版本
-
-从 [Releases](https://github.com/RRHTY/tg-channel-sync/releases) 下载对应压缩包，解压后运行，无需安装 Python。
-
-- **Windows x64** 下载 `tg-channel-sync-v0.6.4-windows-x64.zip`，双击 `.exe`。
-- **Linux x64** 下载 `tg-channel-sync-v0.6.4-linux-x64.zip`，解压后运行以下命令。
-
-  ```bash
-  cd tg-channel-sync-v0.6.4-linux-x64
-  chmod +x tg-channel-sync-v0.6.4-linux-x64
-  ./tg-channel-sync-v0.6.4-linux-x64
-  ```
-
-Linux 原生包要求 glibc ≥ 2.35，不支持 Alpine/musl。NAS 和服务器可使用 Docker Compose。
+```bash
+cd tg-channel-sync-v0.7.0-linux-x64
+chmod +x tg-channel-sync-v0.7.0-linux-x64
+./tg-channel-sync-v0.7.0-linux-x64
+```
 
 ### Docker Compose
 
@@ -58,14 +35,14 @@ mkdir -p data temp
 docker compose up -d --build
 ```
 
-Windows 命令与持久化配置见[Docker 部署](docs/usage.md#docker-部署)。
+Windows 命令、目录挂载和远程访问设置见 [Docker 部署](docs/usage.md#docker-部署)。
 
 ### 首次配置
 
-打开 `http://127.0.0.1:8011`，按向导填写 Bot Token。API 复制和下载重传还需 API ID、API Hash，并完成辅助账号登录。
+打开 [本机控制台](http://127.0.0.1:8011)，按向导填写 Bot Token。使用 API 复制或下载重传时，还需填写 API ID 和 API Hash，再登录 Telegram 账号。界面默认跟随浏览器语言，点击顶部语言图标可切换中英文。
 
 > [!WARNING]
-> Web 控制台没有内置鉴权。默认仅允许本机访问；远程使用需通过 VPN 或带鉴权的反向代理，勿直接暴露到公网。
+> 控制台没有内置登录验证。远程访问请使用 VPN 或带身份验证的反向代理，切勿直接开放到公网。
 
 ## 核心 Python 依赖
 
@@ -94,3 +71,5 @@ Windows 命令与持久化配置见[Docker 部署](docs/usage.md#docker-部署)�
 ## 协议
 
 [MIT License](LICENSE)
+
+四叶草图标来自 [Google Noto Emoji](https://fonts.gstatic.com/s/e/notoemoji/latest/1f340/emoji.svg)，使用 [Apache 2.0 许可](static/Noto-Emoji-LICENSE.txt)。

@@ -1,7 +1,11 @@
 // 仅在打开时读取，按同一账号、来源和目标处理，数字 ID 使用字符串避免丢失精度。
 (() => {
   const api = window.TgcsApi;
-  const scopeKey = row => [row.source,row.target,row.owner].join('/');
+  const scopeKey = row => {
+    const key = [row.source, row.target, row.owner];
+    if (row.source_topic_id || row.target_topic_id) key.push(row.source_topic_id || 0, row.target_topic_id || 0);
+    return key.join('/');
+  };
   const SyncReview = {
     props: ['disabled', 'submit', 'form'],
     data: () => ({ rows:[], selected:[], titles:{}, useOriginal:true, scope:'', tab:'failed', busy:false, error:'', targetId:'', page:0 }),
@@ -44,7 +48,8 @@
         const src = row.owner !== '0' && row.owner === row.source ? this.$t('收藏夹')
           : this.titles[row.source] || (row.mode === 'JSON' ? this.$t('JSON 导入') : row.source);
         const dst = row.target === '-1' ? this.$t('收藏夹') : this.titles[row.target] || row.target;
-        return src + ' → ' + dst;
+        const topic = id => id ? ' / #' + id : '';
+        return src + topic(row.source_topic_id) + ' → ' + dst + topic(row.target_topic_id);
       },
       change(tab) {
         this.useOriginal = true;
@@ -74,11 +79,11 @@
       async resolve(confirmSent) {
         if (this.locked) return;
         if (!confirmSent && !window.confirm(this.$t('确定目标会话中没有这些消息？转入补发列表后不会立即发送。'))) return;
-        const {source,target,owner} = this.items[0];
+        const {source,target,owner,source_topic_id=0,target_topic_id=0} = this.items[0];
         this.busy = true;
         try {
           api.ensureSuccess(await api.postJson('/api/sync/review',{
-            source,target,owner, target_msg_id: confirmSent ? Number(this.targetId) : null,
+            source,target,owner,source_topic_id,target_topic_id, target_msg_id: confirmSent ? Number(this.targetId) : null,
             items: this.pending.filter(row => this.selected.includes(row.id)).map(({id,status,stamp}) => ({id,status,stamp}))
           }), '处理失败');
           await this.refresh();
@@ -87,14 +92,14 @@
       },
       async retry() {
         if (this.locked) return;
-        const {source,target,owner} = this.items[0];
+        const {source,target,owner,source_topic_id=0,target_topic_id=0} = this.items[0];
         const original = this.useOriginal && this.original;
         const question = original ? '按原任务参数补发选中的 {n} 条，忽略起止 ID 和强制发送。'
           : '按当前历史同步参数补发选中的 {n} 条，忽略起止 ID 和强制发送。';
         if (!window.confirm(this.$t(question, {n:this.selected.length}))) return;
         this.busy = true;
         try {
-          this.error = await this.submit(original || this.form, {source,target,owner,ids:[...this.selected]});
+          this.error = await this.submit(original || {...this.form,source_topic_id,target_topic_id}, {source,target,owner,source_topic_id,target_topic_id,ids:[...this.selected]});
           if (!this.error) this.$refs.modal.close();
         } finally { this.busy = false; }
       }
